@@ -19,7 +19,7 @@ See [Design changes for durability](#design-changes-for-durability-rev-b) and [R
 
 <p align="center"><img src="docs/img/revB_freewheel_iso.png" width="80%" alt="Assembled one-way wheel, Rev B"></p>
 
-**Contents:** [Overview](#overview) · [Workflow](#workflow) · [How it works](#how-it-works) · [Durability changes](#design-changes-for-durability-rev-b) · [Design](#design) · [Load case](#load-case) · [Method](#method) · [Results](#results) · [Why a roller clutch](#why-a-roller-clutch-and-not-a-ratchet) · [Next steps](#next-steps) · [How to run](#how-to-run) · [Limitations](#assumptions-and-limitations) · [Roadmap](#roadmap)
+**Contents:** [Overview](#overview) · [Workflow](#workflow) · [How it works](#how-it-works) · [Durability changes](#design-changes-for-durability-rev-b) · [Design](#design) · [Load case](#load-case) · [Method](#method) · [Results](#results) · [Why a roller clutch](#why-a-roller-clutch-and-not-a-ratchet) · [Applications](#applications-concept-sketches) · [Next steps](#next-steps) · [How to run](#how-to-run) · [Limitations](#assumptions-and-limitations) · [Roadmap](#roadmap)
 
 ## Overview
 
@@ -263,6 +263,29 @@ Before the locked-state model, the lock was attempted as a full contact simulati
 
 The roller clutch has two costs: it depends on friction, and it needs tight radial tolerances. If the wedge angle drifts above about 2·atan(μ), or the races get polished and oily enough to drop μ, the rollers slip instead of locking. A ratchet locks positively no matter what.
 
+## Applications (concept sketches)
+
+Quick SOLIDWORKS concept models of where the clutch could go. They are built by [`solidworks/Concepts.cs`](solidworks/Concepts.cs) around the Rev B assembly and saved in [`cad/applications/`](cad/applications/). They are sketch-level: brackets, tires and handles are placeholders, not designed parts. The load at the clutch is checked against the Rev B rating (54 N·m for repeated locking).
+
+| Application | Load at the clutch | vs Rev B rating | What it would still need |
+|---|---|---|---|
+| **Cart / wheelchair hill-holder** | 100 kg cart on a 6° ramp, 2 locked Ø126 wheels: ≈ 3 N·m per wheel. A Ø600 wheelchair wheel is ≈ 15 N·m | Well within | A release lever, so the user can deliberately roll backwards |
+| **Winch / hoist anti-backdrive** | 50 kg on the Ø108 rope drum: ≈ 26 N·m. A 55 kg robot climbing on a Ø50 spool: ≈ 13.5 N·m | Within (FOS ≈ 2 and 4) | A controlled lowering brake. The clutch only holds; it cannot let the load down slowly |
+| **Gearless ¼" ratchet** | 5–30 N·m by hand | A scaled clutch (Ø26 bore, Ø5 rollers) gives ≈ 10 N·m unlimited life and ≈ 75 N·m static | A reversing cage (symmetric ramps), and shorter pockets with wire springs to fit the head |
+
+Other fits for the current size: conveyor backstops, lever-driven indexing feeds (paper, wire, film), quiet freewheels for kids' bikes, scooters and exercise flywheels, and overrunning clutches that let a hand crank and a motor share one shaft.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/app_hillholder_3d.png" alt="Hill-holder caster concept"><br><sub><b>Cart hill-holder.</b> The Rev B clutch is the wheel hub, fixed to the fork on a Ø12 axle, with a tire pressed over the wheel.</sub></td>
+<td width="50%"><img src="docs/img/app_hillholder_front.png" alt="Hill-holder on a 6 degree ramp"><br><sub><b>On a 6° ramp.</b> Pushing the cart uphill (right) turns the wheel clockwise, so it freewheels. Rolling back downhill would turn it counter-clockwise, so it locks within 0.2°.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/img/app_winch_3d.png" alt="Winch drum concept" width="60%"><br><sub><b>Winch drum.</b> The wheel OD becomes the rope drum between two flanges, and the hub is fixed to the frame.</sub></td>
+<td width="50%"><img src="docs/img/app_ratchet_3d.png" alt="Gearless ratchet concept"><br><sub><b>Gearless ¼" ratchet (scaled concept).</b> The head is shown see-through. A hexagonal inner race (the compact form of the ramp flats) carries six Ø5 rollers inside a Ø26 bore, and drives the ¼" square and socket.</sub></td>
+</tr>
+</table>
+
 ## Next steps
 
 1. **Set the duty cycle.** Confirm the real peak and repeated torques against the 54 N·m and ~300 N·m ratings. Size the shaft (Ø12 D vs Ø16 keyed) to match.
@@ -295,6 +318,11 @@ You need SOLIDWORKS 2026 with SOLIDWORKS Simulation on Windows, and Python 3 wit
    python python\plot_fea.py results\fea\revB_locked_20Nm_nodes.csv --rev B
    python python\make_figures.py
    ```
+5. **Build the application concepts** (around a built Rev B assembly) and crop their images:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step concepts -Asm "$env:TEMP\OneWayWheel\FW_Freewheel_Assembly.sldasm" -Dir "$env:TEMP\OneWayApps"
+   python python\crop_images.py "$env:TEMP\OneWayApps\App1_HillHolderWheel_trimetric.png" docs\img\app_hillholder_3d.png
+   ```
 
 ### Scripting notes (SOLIDWORKS COM)
 - **Late binding from PowerShell.** Plain `$sw.Method()` calls fail with `TYPE_E_ELEMENTNOTFOUND`. Compile a small C# helper against the interop DLLs in `api\redist` (that is what `run_fea.ps1` does), or use `[System.__ComObject].InvokeMember`.
@@ -313,14 +341,17 @@ one-way-wheel-fea/
 ├── solidworks/
 │   ├── build_freewheel.ps1   # parametric CAD build (Rev B parameters, Rev A in brackets)
 │   ├── run_fea.ps1           # launcher: build, run, analyze, export (-Rev A | B)
-│   └── FwFea.cs              # C# helper: slice models, studies, loads, results, CSV export, images
+│   ├── FwFea.cs              # C# helper: slice models, studies, loads, results, CSV export, images
+│   └── Concepts.cs           # C# helper: application concept assemblies around Rev B
 ├── python/
 │   ├── handcalc.py           # two-force roller + Hertz hand calc, design screening
 │   ├── make_figures.py       # wedge geometry and torque-capacity figures
-│   └── plot_fea.py           # FEA contour plots from the nodal CSV
+│   ├── plot_fea.py           # FEA contour plots from the nodal CSV
+│   └── crop_images.py        # trims the SOLIDWORKS background off rendered images
 ├── cad/
 │   ├── FW_*.SLDPRT / .SLDASM # Rev B: hub, wheel, Ø8 roller, side plate, assembly
 │   ├── fea_locked/           # Rev B locked-state FEA slice (hub, wheel, assembly with studies)
+│   ├── applications/         # concept assemblies: hill-holder wheel, winch drum, gearless ratchet
 │   └── revA/                 # Rev A design, its FEA slice and the contact-slice parts
 ├── docs/img/                 # model images and plots (revA_ / revB_ prefixes)
 ├── results/
@@ -349,6 +380,7 @@ one-way-wheel-fea/
 - [x] Locked-state FEA with mesh study and agreement with the hand calc
 - [x] Bulk stress limit and lock angle including race compliance
 - [x] Rev B durability update: Ø60 bore, Ø8 rollers, hardened-race spec, fillets, dirt shield, verified by FEA
+- [x] Application concept models (hill-holder wheel, winch drum, gearless ratchet)
 - [ ] Application duty cycle and shaft size
 - [ ] Rev B prototype, lock-angle and proof-load test
 - [ ] Engagement and release simulation in a full contact solver

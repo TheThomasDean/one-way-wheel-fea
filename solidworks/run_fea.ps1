@@ -31,7 +31,7 @@ param(
 $api = "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist"
 $refs = "SolidWorks.Interop.sldworks.dll", "SolidWorks.Interop.swconst.dll", "SolidWorks.Interop.cosworks.dll" | ForEach-Object { Join-Path $api $_ }
 $refs | ForEach-Object { [Reflection.Assembly]::LoadFrom($_) | Out-Null }
-Add-Type -Path (Join-Path $PSScriptRoot "FwFea.cs") -ReferencedAssemblies $refs -WarningAction SilentlyContinue
+Add-Type -Path (Join-Path $PSScriptRoot "FwFea.cs"), (Join-Path $PSScriptRoot "Concepts.cs") -ReferencedAssemblies $refs -WarningAction SilentlyContinue
 
 # roller centres (mm) for classifying result nodes by part
 $d = 18.836; $s = [math]::Sqrt([math]::Pow(22 - $Gap, 2) - [math]::Pow($d + 3, 2)); $xs = @(); $ys = @()
@@ -53,6 +53,8 @@ switch ($Step) {
     "open"    { [FwFea]::Open("$Dir\FS_Slice.sldasm") }
     "probe"   { [FwFea]::Probe($Study) }
     "images"  { [FwFea]::SaveImages($Asm, $IsoPng, $FrontPng) }
+    "concepts" { [Concepts]::Build($Asm, $Dir) }   # -Asm <Rev B FW_Freewheel_Assembly.sldasm> -Dir <output folder>
+
     "analyzelocked" { [FwFea]::LockedReport = $true; [FwFea]::RollerX = [double[]]@(); [FwFea]::RollerY = [double[]]@(); [FwFea]::Analyze($Study) }
     "buildlocked" { [FwFea]::BuildLocked($LockDir, $T) }
     "openlocked"  { [FwFea]::Open("$LockDir\FL_Locked.sldasm") }

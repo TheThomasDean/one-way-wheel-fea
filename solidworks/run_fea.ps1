@@ -18,7 +18,13 @@ param(
     [switch]$Nonlinear,
     [int]$Steps = 10,
     [double]$Spring = 0.25,      # roller spring force per roller on the slice (N); negative flips direction
-    [string]$Dir = "$env:TEMP\OneWaySlice"
+    [double]$Gap = 0.010,        # starting roller-to-bore clearance (mm)
+    [string]$Dir = "$env:TEMP\OneWaySlice2",
+    [double]$Torque = 20.0,      # locked-state model: wheel torque (N.m, full 20 mm rollers)
+    [double]$StripMm = 0.03,     # locked-state model: element size on the 0.12 mm contact strips
+    [string]$Csv = "",           # locked-state model: write nodal results to this CSV after the run
+    [double]$CircSign = -1,      # SOLIDWORKS's circumferential direction on the bore reference is clockwise
+    [string]$LockDir = "$env:TEMP\OneWayLocked2"
 )
 $api = "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist"
 $refs = "SolidWorks.Interop.sldworks.dll", "SolidWorks.Interop.swconst.dll", "SolidWorks.Interop.cosworks.dll" | ForEach-Object { Join-Path $api $_ }
@@ -26,7 +32,8 @@ $refs | ForEach-Object { [Reflection.Assembly]::LoadFrom($_) | Out-Null }
 Add-Type -Path (Join-Path $PSScriptRoot "FwFea.cs") -ReferencedAssemblies $refs -WarningAction SilentlyContinue
 
 # roller centres (mm) for classifying result nodes by part
-$d = 18.836; $s = 2.681; $xs = @(); $ys = @()
+$d = 18.836; $s = [math]::Sqrt([math]::Pow(22 - $Gap, 2) - [math]::Pow($d + 3, 2)); $xs = @(); $ys = @()
+[FwFea]::StartGap = $Gap
 for ($k = 0; $k -lt 6; $k++) {
     $phi = (90 + 60 * $k) * [math]::PI / 180
     $xs += ($d + 3) * [math]::Cos($phi) - $s * [math]::Sin($phi)
@@ -39,6 +46,11 @@ switch ($Step) {
     "start"   { $sw = New-Object -ComObject SldWorks.Application; $sw.Visible = $true; "SOLIDWORKS started" }
     "build"   { [FwFea]::BuildSlice($Dir, $T) }
     "open"    { [FwFea]::Open("$Dir\FS_Slice.sldasm") }
+    "probe"   { [FwFea]::Probe($Study) }
+    "analyzelocked" { [FwFea]::LockedReport = $true; [FwFea]::RollerX = [double[]]@(); [FwFea]::RollerY = [double[]]@(); [FwFea]::Analyze($Study) }
+    "buildlocked" { [FwFea]::BuildLocked($LockDir, $T) }
+    "openlocked"  { [FwFea]::Open("$LockDir\FL_Locked.sldasm") }
+    "runlocked"   { [FwFea]::CircSign = $CircSign; [FwFea]::LockedReport = $true; [FwFea]::RollerX = [double[]]@(); [FwFea]::RollerY = [double[]]@(); [FwFea]::RunLocked($Study, $Torque, 20.0, $T, $GlobalMm, $StripMm); [FwFea]::Analyze($Study); if ($Csv) { [FwFea]::ExportCsv($Study, $Csv) } }
     "analyze" { [FwFea]::Analyze($Study) }
     "plots"   { New-Item -ItemType Directory -Force "$Dir\plots" | Out-Null; [FwFea]::ExportPlots($Study, "$Dir\plots", $Study) }
     "run"     { [FwFea]::Run($Study, $U, $GlobalMm, $RollerMm, $RaceMm); [FwFea]::Analyze($Study) }

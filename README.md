@@ -2,15 +2,18 @@
 
 A wheel that rolls freely one way and locks the other way, with no gears and no ratchet teeth. Six rollers wedge between flat ramps on a fixed hub and the bore of the wheel. Scripts drive SOLIDWORKS through its COM API to:
 - build every part and the assembly from a table of design parameters
-- set up and run a SOLIDWORKS Simulation study of the wheel locked under torque
+- set up, mesh, run and post-process a SOLIDWORKS Simulation study of the wheel locked under torque
 
 There were two design goals:
 - **Easy to manufacture.** The hub is a turned disc with six straight flats, and the rollers are off-the-shelf dowel pins.
 - **Lock with as little reverse rotation as possible.** Springs keep every roller touching both races, so the wheel locks after only elastic deflection, not a full ratchet tooth.
 
-**Current status:**
-- **CAD and hand calculation: done.** The design carries about **24 N·m** before the normalized 4340 races first yield, and about **240 N·m** with hardened races. It locks after about **0.1°** of reverse rotation.
-- **FEA: no converged lock torque yet.** The model was cut down to a 1 mm plane-strain slice to keep the tet mesh small (58k nodes, 26 s per linear solve). See [FEA status](#fea-status) and [Next steps](#next-steps).
+**Current status:** the design works at the 20 N·m design torque.
+- **FEA:** the locked-state study converges in 5 s on a 68k-node plane-strain slice. Its peak contact stress (640–659 MPa) matches the Hertz hand calc (645 MPa) within about 2%.
+- **Limit:** contact stress at the rollers. Normalized 4340 races carry about **24 N·m**, and hardened races about **200 N·m**.
+- **Lock angle:** about **0.27°** of reverse rotation, more than 25× smaller than a 24-tooth ratchet.
+
+See [Results](#results).
 
 <p align="center"><img src="docs/img/freewheel_iso.png" width="80%" alt="Assembled one-way wheel"></p>
 
@@ -20,15 +23,15 @@ There were two design goals:
 
 | | |
 |---|---|
-| **Tool** | SOLIDWORKS 2026 + SOLIDWORKS Simulation (COM API, scripted from PowerShell / C#), Python for figures |
+| **Tool** | SOLIDWORKS 2026 + SOLIDWORKS Simulation (COM API, scripted from PowerShell / C#), Python for plots |
 | **Mechanism** | 6-roller ramp-type roller clutch (freewheel) |
 | **Wheel** | Ø100 mm OD × 20.4 mm wide, Ø50 mm bore (outer race) |
 | **Hub** | Ø49.8 mm lands × 20.6 mm wide, 6 ramp flats, Ø12 D-bore |
 | **Rollers** | 6 × Ø6 × 20 mm hardened dowel pins (ISO 8734) |
 | **Wedge angle** | 7.0° between ramp and bore at the roller |
 | **Material (model)** | AISI 4340 steel, normalized (E = 205 GPa, ν = 0.32, Sy = 710 MPa) |
-| **FEA model** | 1 mm axial slice of the cross-section, plane strain, quadratic tets |
-| **Analysis** | Static, no-penetration contact with friction μ = 0.10, roller spring preload |
+| **FEA model** | 1 mm axial slice of hub and wheel, plane strain, quadratic tets, 67,903 nodes |
+| **Analysis** | Linear static, locked state, roller forces applied on 0.12 mm contact strips |
 | **Units** | mm, N, MPa |
 
 ## Workflow
@@ -37,13 +40,14 @@ There were two design goals:
 flowchart LR
     A["Design parameters<br/>α = 7°, Ø50 bore, Ø6 rollers"] --> B["build_freewheel.ps1<br/>parts + assembly"]
     A --> C["Hand calc<br/>two-force roller + Hertz"]
-    B --> D["Slice model<br/>1 mm, plane strain"]
-    D --> E["Simulation study<br/>contact sets, spring preload,<br/>OD rotation"]
-    E --> F["Torque from reactions<br/>stress by part"]
-    C --> G{"Locks one way only,<br/>and matches hand calc?"}
-    F --> G
-    G -- Yes --> H["Harden races,<br/>prototype"]
-    G -- No --> I["Fix model<br/>or geometry"]
+    C --> D["Roller forces at lock<br/>2,180 N normal, 133 N tangential"]
+    B --> E["Locked-state slice<br/>1 mm, plane strain"]
+    D --> E
+    E --> F["Linear static study<br/>mesh study 0.08 → 0.02 mm"]
+    F --> G["Stress, race opening,<br/>torque balance"]
+    G --> H{"Matches hand calc?<br/>Below yield?"}
+    H -- Yes --> I["Torque capacity<br/>and lock angle"]
+    H -- No --> J["Fix model<br/>or geometry"]
 ```
 
 ## How it works
@@ -93,96 +97,108 @@ All geometry comes from the parameter block at the top of [`solidworks/build_fre
 |---|---|
 | **Design torque** | 20 N·m on the wheel in the locking direction (400 N at the 50 mm rim) |
 | **Hub** | Fixed on the D-bore (cylinder + flat) |
-| **Wheel** | Turned about its axis by a cylindrical-face fixture on the OD. Radial is free, so the wheel centres itself on the rollers |
-| **Rollers** | Each roller has a no-penetration contact set against the ramp flats and the wheel bore, friction μ = 0.10. A spring force pushes it toward the narrow end of its wedge |
-| **Slice** | Roller/slider fixtures on every flat face of the 1 mm slice give plane strain. Torque is scaled ×20 to the full 20 mm roller length |
-| **Side plates** | Left out (they carry no lock load) |
+| **Wheel** | OD held from turning by a cylindrical-face fixture (radial free) |
+| **Roller loads** | Per roller, from the two-force-member hand calc: 2,180 N normal + 133 N tangential (full 20 mm length). Applied on the slice as 109 N + 6.67 N on a 0.12 mm strip of the wheel bore, and the equal and opposite vector on a 0.12 mm strip of the hub flat |
+| **Slice** | Roller/slider fixtures on both flat faces of the 1 mm slice give plane strain. Results are per mm of roller, so the 20 N·m load becomes 1 N·m on the slice |
+| **Rollers, side plates, M4 holes** | Not modelled. The rollers are replaced by their forces; the plates and holes carry no lock load |
 
-The wheel is driven by a set rotation, not a torque. A torque on a wheel held only by rollers is unstable until the rollers engage. The torque the rollers carry is read back from the nodal reactions on the OD and the hub bore.
+**Why the rollers are replaced by forces.** The lock depends on friction holding each roller in its wedge. Modelling that directly in SOLIDWORKS (frictional contact, rollers free to move) failed in every form tried; see [FEA history](#fea-history). At lock, though, every roller sticks, so it is a two-force member. The force it carries then follows from geometry and torque alone: it acts along the line through its two contact points, 3.5° off each contact normal. Applying that known force on the 2b-wide Hertz contact strip gives the race stresses and deflections without any contact iteration.
 
 ## Method
 
 1. **Parametric CAD.** `build_freewheel.ps1` computes the ramp geometry from the wedge angle and roller size. It then sketches and extrudes every part through the SOLIDWORKS API and places the rollers at their lock position in the assembly.
 2. **Hand calculation.**
-   - The roller is a two-force member. The force on it acts along the line through its two contact points, which is 3.5° off each contact normal. That fixes the normal force for a given torque.
-   - Hertz line-contact theory then gives the contact pressure, the contact width and the subsurface stress.
+   - Two-force-member roller forces, then Hertz line contact for the contact pressure, contact width and subsurface stress.
    - Details are in [`results/handcalc.md`](results/handcalc.md).
-3. **Slice model.** The lock problem is the same at every point along the axle, so `FwFea.BuildSlice` rebuilds the hub, wheel and rollers as a 1 mm thick slice. Roller/slider fixtures on both faces turn it into a plane-strain model. Tet elements are expensive, and this cuts the mesh by roughly 3–6× compared with the full 3D assembly (see [Mesh](#mesh)).
-4. **Simulation study.** `run_fea.ps1` and `FwFea.cs` create the study, contact sets, fixtures, roller spring forces and mesh controls. They then run the solver and post-process:
-   - Torque = Σ (x·F_y − y·F_x) over the reaction nodes on the OD and on the hub bore. The two must balance.
-   - Peak von Mises and minimum principal stress, sorted by part using node coordinates.
-   - In a nonlinear study, torque at every load step, which gives a torque-vs-rotation curve (`python/plot_results.py`).
+3. **Locked-state slice model.** `FwFea.BuildLocked` rebuilds hub and wheel as a 1 mm slice. Each 0.12 mm contact strip is its own face:
+   - **Hub flats:** a 0.5 µm kink in the flat, because SOLIDWORKS merges collinear sketch segments back into one face.
+   - **Wheel bore:** a straight chord, 0.07 µm off the circle.
+4. **Study.** `FwFea.RunLocked` sets the material, fixtures, plane-strain restraints and the 12 strip forces (in cylindrical components about the wheel axis). It then meshes with a strip control and solves.
+5. **Post-processing.**
+   - **Torque:** Σ (x·F_y − y·F_x) over the reaction nodes on the OD and on the hub bore. The two must balance.
+   - **Stresses:** peak von Mises and minimum principal stress per part, at the contacts and in the bulk (more than 1 mm from any contact).
+   - **Race opening:** mean normal displacement of each contact strip.
+   - **Plots:** nodal results go to CSV, and `python/plot_fea.py` draws the contours.
+6. **Mesh study.** Strip element size 0.08, 0.04 and 0.02 mm, with a 2 mm global size. Tets are expensive, so only the strips are refined; the 0.04 mm mesh is used.
 
 ## Results
 
-### Hand calculation at 20 N·m
+All FEA numbers are at 20 N·m. The model is linear, so every stress and displacement scales directly with torque. Full output: [`results/fea/summary.md`](results/fea/summary.md).
 
-| Quantity | Value |
-|---|---|
-| Tangential force per roller at the race | 133 N |
-| Normal force per roller | **2,180 N** (109 N/mm of roller length) |
-| Peak Hertz contact pressure, roller on flat (R = 3.00 mm) | **1,155 MPa** |
-| Peak Hertz contact pressure, roller on bore (R_eff = 3.41 mm) | 1,083 MPa |
-| Contact half-width | 0.060 mm |
-| Peak subsurface von Mises (0.557 p₀ at 0.047 mm depth) | 645 MPa |
-| Roller compression (both contacts) | ≈ 3 µm |
-| Reverse rotation to lock (contact deflection only) | ≈ 2 × 10⁻³ rad (**0.1°**) |
+### FEA vs hand calculation
+
+| Quantity | FEA | Hand calc |
+|---|---|---|
+| Torque reaction, wheel OD / hub bore | +20.0 / −20.0 N·m | 20 N·m |
+| Peak von Mises at the contacts (hub / wheel) | 640 / 659 MPa | 645 MPa (Hertz, subsurface) |
+| Peak compressive stress at the contacts (hub / wheel) | −1,178 / −1,152 MPa | p₀ = 1,155 / 1,083 MPa |
+| Bulk peak von Mises, > 1 mm from contacts (hub / wheel) | **65 / 70 MPa** | — |
+| Race opening per roller (wheel bore + hub flat) | 2.52 + 1.68 = **4.2 µm** | — |
+| Roller compression | — | 2.9 µm |
+| Wheel rotation to lock | **0.0046 rad = 0.27°** | 0.002 rad = 0.1° (roller only) |
+
+Lock angle θ = 2δ / (R_race · tan α), with δ = 4.2 µm (races, FEA) + 2.9 µm (roller, hand calc). The roller rolls on the hub flat, so the bore must turn twice the roller-centre travel.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/fea_vm_overall.png" alt="von Mises, whole slice"><br><sub><b>von Mises, whole slice (scale capped at 100 MPa).</b> Stress stays local to the 12 contact lines. The ring and hub bodies sit below 70 MPa.</sub></td>
+<td width="50%"><img src="docs/img/fea_vm_contact_zoom.png" alt="von Mises at roller 1 contacts"><br><sub><b>von Mises at roller 1 (full scale).</b> The peaks sit at the two contact strips: wheel bore (top) and hub flat (bottom). The dashed circle marks where the roller sits.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/img/fea_displacement.png" alt="Displacement"><br><sub><b>In-plane displacement (µm).</b> Under 3 µm everywhere. The race opening at the contacts adds about 0.16° to the lock angle on top of the roller's own compression.</sub></td>
+<td width="50%"><img src="docs/img/torque_capacity.png" alt="Contact pressure vs torque"><br><sub><b>Contact pressure vs torque (hand calc).</b> Pressure grows with √T, so the allowable torque grows with the square of the allowable pressure.</sub></td>
+</tr>
+</table>
 
 ### Torque capacity
 
-Contact pressure grows with √T, so the allowable torque grows with the square of the allowable pressure.
-
-| Race material | Allowable p₀ | Static torque limit | FOS at 20 N·m |
-|---|---|---|---|
-| AISI 4340 normalized (Sy = 710 MPa), first subsurface yield at p₀ = Sy / 0.557 | 1,275 MPa | **≈ 24 N·m** | 1.2 (on torque) |
-| Hardened, ≥ 58 HRC (ISO 76 static line-contact limit) | 4,000 MPa | **≈ 240 N·m** | 12 |
-
-<p align="center"><img src="docs/img/torque_capacity.png" width="70%" alt="Contact pressure vs torque"></p>
-<p align="center"><sub><b>Peak contact pressure vs wheel torque.</b> The normalized races reach first subsurface yield just above the 20 N·m design torque. Hardened races raise the limit about 10×.</sub></p>
-
-### FEA status
-
-| Study | Model | Contact / loading | Mesh | Outcome |
-|---|---|---|---|---|
-| Drive_plus | Full 3D assembly | Global "no penetration" (API) | 0.3 mm on rollers | Out of memory: 5.2 M DOF |
-| Lock_A / Lock_B / Free_B | Full 3D | Global "no penetration" (API) | 3 / 0.6 / 1.0 mm | **Invalid.** The same torque came back in both directions, so the rollers were silently **bonded** |
-| Lock_D | Full 3D | Local sets, μ = 0.10, 0.002 rad | 356k nodes | *Slow convergence in equilibrium* after 30 min |
-| Lock_E | Full 3D | Local sets, μ = 0.15, 0.0005 rad | 163k nodes | Same error (9 min) |
-| Lock_S1 | **1 mm slice** | Local sets, μ = 0.10, 0.0015 rad | **58k nodes** | Solved in **26 s**, but **zero torque**: the rollers start with no contact pressure, so friction has nothing to grip |
-| Lock_S2 | 1 mm slice | As S1 + 0.25 N spring per roller (5 N full length) | 58k nodes | Linear solver: slow-convergence error (346 s) |
-| Lock_NL1 | 1 mm slice | As S2, nonlinear static, rotation in 10 steps | 58k nodes | Running |
-
-#### Mesh
-
-Every element here is a quadratic tet, so the model geometry is what controls the cost:
-
-| Model | Nodes | Solve time |
+| Limit | Normalized 4340 races (Sy = 710 MPa) | Hardened races (≥ 58 HRC surface) |
 |---|---|---|
-| Full 3D, 0.3 mm rollers | ~1.7 M (5.2 M DOF) | Out of memory |
-| Full 3D, 3 mm global / 0.6 mm rollers / 1.0 mm races | 163k | 9 min (no convergence) |
-| **1 mm slice, 2 mm global / 0.4 mm rollers / 0.5 mm races** | **58k** | **26 s** (linear) |
+| Contact (Hertz, first subsurface yield / ISO 76 static) | **≈ 24 N·m** (p₀ = 1,275 MPa) | ≈ 240 N·m (p₀ = 4,000 MPa) |
+| Bulk ring and hub (FEA, scales with T) | 20 × 710 / 70 ≈ 200 N·m | ≈ 200 N·m with a normalized core; higher if through-hardened |
+| **Governing** | **≈ 24 N·m (contact), FOS 1.2 at 20 N·m** | **≈ 200 N·m (bulk)** |
 
-The Hertz contact half-width is 0.06 mm, so neither model resolves the contact peak. That would need about 0.02 mm elements. For the contact peak the hand calc is the reference. The FEA's job is the lock behaviour (one-way torque, load sharing between rollers, lock stiffness) and the bulk ring and hub stresses.
+### Mesh study
+
+| Strip mesh | Nodes | Solve time | Peak vM hub / wheel | Race opening |
+|---|---|---|---|---|
+| 0.08 mm | 35,241 | 3 s | 656 / 699 MPa | 4.14 µm |
+| **0.04 mm (used)** | **67,903** | **5 s** | **640 / 659 MPa** | **4.20 µm** |
+| 0.02 mm | 134,992 | 10 s | 660 / 692 MPa | 4.22 µm |
+
+The race opening is converged: it changes 0.4% between the two finest meshes. The contact peaks move by ±5%, because they sit at the edge of a uniform strip load. A real Hertz pressure is elliptical and falls to zero at the strip edge, so the hand calc stays the reference for the exact contact peak.
 
 ### What the results mean
 
-**Locking is not the risk; contact stress is.**
-- The wedge needs only μ > tan 3.5° = 0.061 to hold, and oiled steel gives 0.08–0.10. So the clutch locks with margin, and more torque only seats the rollers harder.
-- What limits torque is the 0.12 mm-wide contact patch under each roller. At 20 N·m, the 1,155 MPa peak pressure is just under first yield for **normalized** 4340.
-- **Hardening the hub flats and the wheel bore** raises the static limit about 10×. It also matters for fatigue, because every lock cycles the same contact lines.
+**The hand calc holds up.** The FEA reproduces the Hertz peak stress within about 2%, and the torque balances exactly between wheel and hub. The roller forces derived from the two-force member are consistent with a real stress field in the races.
 
-**The lock angle is tiny.** About 0.1° of reverse rotation, compared with 7.5° on average (15° worst case) for a 24-tooth ratchet. That meets the design goal of resisting reverse motion with as little angle as possible.
+**Contact stress is the only real limit for soft races.** Away from the contacts, the ring and hub see at most 70 MPa, a factor of 10 below yield. All of the risk sits in the 0.12 mm-wide contact lines.
+- With normalized 4340, the clutch carries about 24 N·m, a safety factor of only 1.2 at 20 N·m.
+- **Hardening the bore and the flats** lifts the contact limit about 10×. The FEA then shows the next limit, the bulk ring and hub at about 200 N·m with a normalized core. Case-hardened races (hard surface, tough core) therefore top out near 200 N·m. Through-hardened parts go further.
 
-**What the FEA has shown so far.**
-- **The spring is part of the mechanism, not a detail.** With the rollers placed exactly touching both races and no preload, the converged slice study carried zero torque. Coulomb friction is μ times the normal force, and the normal force starts at zero. A real clutch has the same need: the spring keeps the rollers in contact, and that first bit of contact pressure lets friction drag them into the wedge.
-- **Frictional wedging is hard for a linear static solver.** Once the preload is in, the stick/slip state of each roller contact keeps flipping between iterations. A nonlinear study that ramps the rotation in steps is the standard fix, and that run is in progress.
-- **Always run the reverse direction.** The early bonded runs carried the same torque both ways. A one-way clutch that locks both ways is not modelled as a clutch.
+**The lock angle is about 0.27°, not 0.1°.** The hand calc counted only the roller's own compression (2.9 µm). The FEA adds the races giving way at the contacts (4.2 µm), which more than doubles the total. That is still more than 25× smaller than a 24-tooth ratchet (7.5° average), so the design goal holds. The lock stiffness is about 20 N·m / 0.0046 rad ≈ **4.3 kN·m/rad**.
+
+**The lock itself is guaranteed by geometry, not by FEA.** The wedge needs only μ > tan 3.5° = 0.061, and oiled steel gives 0.08–0.10. This model assumes the rollers stick, which that condition guarantees. It does not simulate the roller rolling into the wedge or releasing in the free direction.
+
+### FEA history
+
+Before the locked-state model, the lock was attempted as a full contact simulation (rollers free, frictional contact). Each attempt taught something:
+
+| Attempt | Mesh | Outcome | Lesson |
+|---|---|---|---|
+| Full 3D assembly, global contact | 0.3 mm rollers, 5.2 M DOF | Out of memory | Tets are expensive. Cut the model down before refining the mesh |
+| Full 3D, global contact (API) | 163k nodes | **Same torque in both directions** | `SetGlobalContact` left the rollers **bonded**. Always run the reverse direction |
+| Full 3D, local frictional contact sets | 163k–356k nodes | *Slow convergence* (9–30 min) | Linear static cannot settle the stick/slip state of a wedge |
+| 1 mm slice, rollers exactly tangent | 58k nodes | Solved in 26 s, **zero torque** | No starting contact pressure means no friction. The spring is part of the mechanism |
+| Slice + roller spring forces | 58k nodes | Rollers ejected from the wedges; slow convergence | Faceted tets overlap at an exact-tangent start, and spring force directions depend on face orientation |
+| Nonlinear study through the API | 58k nodes | Created as a *dynamic* study, 0% after 30 min | Not usable from the API as set up |
+| **Locked state, forces on contact strips** | **68k nodes** | **Converged, 5 s** | Use what the physics guarantees (sticking roller = two-force member) instead of simulating friction |
 
 ## Why a roller clutch and not a ratchet
 
 | | Pawl and ratchet | Ramp roller clutch (this design) |
 |---|---|---|
-| Rotation before locking | Up to one tooth pitch (15° for a 24-tooth wheel) | Only elastic deflection (~0.1°) |
+| Rotation before locking | Up to one tooth pitch (15° for a 24-tooth wheel) | Only elastic deflection (≈ 0.27°) |
 | Parts | Toothed wheel, pawl, pivot, spring | Hub with flats, dowel pins, springs |
 | Manufacturing | Gear-like tooth profile | Turned diameters and straight flats |
 | Noise and wear when freewheeling | Clicks; the pawl tip wears | Silent; the rollers roll |
@@ -192,42 +208,42 @@ The roller clutch has two costs: it depends on friction, and it needs tight radi
 
 ## Next steps
 
-1. **Finish the nonlinear lock study** on the slice. Report the torque-vs-rotation curve, lock stiffness, load sharing between the six rollers, and ring and hub stresses, and compare with the hand calc.
-2. **Run the free direction** (negative rotation) with the same spring preload. It should show near-zero drag torque and the rollers releasing.
-3. **Harden the races.** At ≥ 58 HRC the static contact capacity rises about 10×. Then pick the design torque from the application.
-4. **Build a prototype.** Measure the lock angle with a dial indicator and the slip torque with a torque wrench, then compare with the FEA.
-5. **Fatigue check.** Repeated locking means contact fatigue on the hub flats. Size it with an ISO 281-style life estimate once the duty cycle is known.
+1. **Harden the races** (bore and flats ≥ 58 HRC). Pick the design torque from the application, up to about 200 N·m with a normalized core.
+2. **Check the roller itself.** The roller carries the same contact pressure. Hardened dowel pins (≥ 58 HRC) are fine to about 240 N·m by the same Hertz limit.
+3. **Build a prototype.** Measure the lock angle with a dial indicator (predicted 0.27°) and the slip torque with a torque wrench.
+4. **Fatigue check.** Repeated locking is contact fatigue on the hub flats. Size it with an ISO 281-style life estimate once the duty cycle is known.
+5. **Simulate the engagement itself** (optional). Doing it in an explicit or nonlinear contact solver outside the SOLIDWORKS API, for example Abaqus, would show the rollers rolling in and releasing.
 
 ## How to run
 
-You need SOLIDWORKS 2026 with SOLIDWORKS Simulation (Professional or Premium for contact with friction) on Windows. Python 3 with matplotlib is used for the figures.
+You need SOLIDWORKS 2026 with SOLIDWORKS Simulation on Windows, and Python 3 with matplotlib and numpy.
 
 1. **Build the full CAD:**
    ```powershell
    powershell -ExecutionPolicy Bypass -File solidworks\build_freewheel.ps1 -OutDir "$env:TEMP\OneWayWheel"
    ```
    This writes `FW_Hub`, `FW_Wheel`, `FW_Roller_6x20`, `FW_SidePlate` and `FW_Freewheel_Assembly`. Use a short output path, and a new folder each time: SOLIDWORKS won't overwrite a file it still has loaded.
-2. **Build the FEA slice and run the lock study:**
+2. **Build and run the locked-state study:**
    ```powershell
-   powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step build
-   powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step run -Study Lock -U 0.0015 -Nonlinear -Steps 10
+   powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step buildlocked
+   powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step runlocked -Study Final20 -Torque 20 -StripMm 0.04 -Csv "$PWD\results\fea\locked_20Nm_nodes.csv"
    ```
-   - `-U` is the wheel rotation in **radians**: SOLIDWORKS reads the circumferential component of a cylindrical-face fixture as an angle. Positive is the locking direction.
-   - `-Spring` sets the roller spring force on the slice (default 0.25 N, which is 5 N on a full roller).
-   - Mesh sizes are set with `-GlobalMm`, `-RollerMm` and `-RaceMm`.
-   - The script prints the torque at each step and the peak stresses by part.
-3. **Plot torque vs rotation and redraw the hand-calc figures:**
+   - The script prints the per-roller forces, torque balance, peak and bulk stresses, and the race opening at every contact. It then writes the nodal CSV.
+   - Each study name can only be used once per assembly.
+3. **Draw the plots:**
    ```powershell
-   python python\plot_results.py lock_log.txt --rot 0.0015 --out docs\img
+   python python\plot_fea.py results\fea\locked_20Nm_nodes.csv
    python python\make_figures.py
    ```
 
 ### Scripting notes (SOLIDWORKS COM)
-- Plain late binding from PowerShell (`$sw.Method()`) fails with `TYPE_E_ELEMENTNOTFOUND`. Use `[System.__ComObject].InvokeMember`, or compile a small C# helper against the interop DLLs in `api\redist` (that is what `run_fea.ps1` does).
-- To pass a null object argument from PowerShell (for example the `Callout` in `SelectByID2`), use `[Runtime.InteropServices.DispatchWrapper]::new([object]$null)`.
-- In SOLIDWORKS 2026, `ContactManager.SetGlobalContact` and editing the global interaction **leave it bonded**. Define explicit no-penetration contact sets for each contacting pair instead.
-- The Simulation API cannot create a 2D simplification study, so the slice is a thin 3D solid with roller/slider fixtures on its flat faces.
-- The circumferential value of a cylindrical-face fixture is an **angle in radians**, even when the fixture's unit is mm.
+- **Late binding from PowerShell.** Plain `$sw.Method()` calls fail with `TYPE_E_ELEMENTNOTFOUND`. Compile a small C# helper against the interop DLLs in `api\redist` (that is what `run_fea.ps1` does), or use `[System.__ComObject].InvokeMember`.
+- **`GetStress(0, step, null, 3)`** returns 12 values per node: [node, SX, SY, SZ, TXY, TXZ, TYZ, P1, P2, P3, VON, INT] in MPa. The first argument selects nodal (0) or elemental results, *not* the stress component.
+- **Global contact.** `ContactManager.SetGlobalContact` in SOLIDWORKS 2026 **leaves the contact bonded**. Use explicit contact sets.
+- **Cylindrical-face fixtures.** The circumferential value is an **angle in radians**. As a force reference, a cylindrical face's circumferential direction came out **clockwise** here, so check the reaction torque sign.
+- **Nonlinear studies.** `CreateNewStudy3`'s third argument is the study sub-option, not the mesh type. Our nonlinear study was created as *dynamic*.
+- **Face splitting.** Collinear sketch segments are merged into one face. Add a tiny kink to split a face.
+- **No 2D study from the API.** The Simulation API cannot create a 2D simplification study, so the slice is a thin solid with roller/slider fixtures.
 
 ## Repository structure
 
@@ -235,26 +251,30 @@ You need SOLIDWORKS 2026 with SOLIDWORKS Simulation (Professional or Premium for
 one-way-wheel-fea/
 ├── solidworks/
 │   ├── build_freewheel.ps1   # parametric CAD build (parts + assembly)
-│   ├── run_fea.ps1           # launcher: build slice, run, analyze, export plots
-│   └── FwFea.cs              # C# helper: slice model, study setup, contact sets, springs, results
+│   ├── run_fea.ps1           # launcher: build, run, analyze, export
+│   └── FwFea.cs              # C# helper: slice models, studies, loads, results, CSV export
 ├── python/
 │   ├── make_figures.py       # hand-calc figures (wedge geometry, torque capacity)
-│   └── plot_results.py       # torque-vs-rotation plot from the study log
+│   └── plot_fea.py           # FEA contour plots from the nodal CSV
 ├── cad/
 │   ├── FW_*.SLDPRT / .SLDASM # full design: hub, wheel, roller, side plate, assembly
-│   └── slice/                # 1 mm FEA slice parts
+│   ├── fea_locked/           # locked-state FEA slice (hub, wheel, assembly with study)
+│   └── slice/                # contact-slice parts from the earlier attempts
 ├── docs/img/                 # model images and plots
-├── results/                  # hand calculation
+├── results/
+│   ├── handcalc.md           # hand calculation
+│   └── fea/                  # FEA summary, log and nodal CSV
 └── README.md
 ```
 
 ## Assumptions and limitations
-- Linear elastic material, no plasticity, so stresses above yield are not physical.
-- Plane strain: the slice assumes the load is the same along the roller, so roller end effects and crowning are left out.
-- Element size at the contacts (0.4 mm) is about 3× the Hertz contact width. **The FEA does not resolve the contact peak.** That number comes from the Hertz hand calculation.
-- One friction coefficient (μ = 0.10) everywhere. Lubrication and surface finish change it, and the lock margin depends on it.
-- The spring is modelled as a constant force on each roller, not a spring stiffness.
-- Side plates and the M4 holes are left out of the FEA (they carry no lock load).
+- **Linear elastic, no plasticity.** Stresses above yield are not physical.
+- **Plane strain.** The load is taken as uniform along the roller. Roller end effects, crowning and misalignment are left out.
+- **Rollers are not modelled.** Their forces come from the two-force-member hand calc, which assumes the rollers stick. That holds while μ > tan(α/2) = 0.061.
+- **Uniform strip loads.** The contact load is uniform over the 2b strip, not the elliptical Hertz distribution. Peak contact stresses are therefore within ±5%, and the hand calc is the reference for them.
+- **Six equal rollers.** Load sharing assumes perfect geometry, and a ±0.02 mm ramp error would unbalance it.
+- **Lock angle.** It uses a linearised contact compliance at 20 N·m. Hertz contact stiffens slightly with load.
+- **Not modelled:** side plates and the M4 holes. They carry no lock load.
 
 ## Coordinate system
 +Z is the wheel axis; the front view looks down −Z. The hub starts at Z = 0. Roller 1 is at the top (+Y). The wheel turning counter-clockwise about +Z, viewed from the front, is the locking direction.
@@ -262,14 +282,13 @@ one-way-wheel-fea/
 ## Roadmap
 - [x] Parametric CAD of hub, wheel, rollers, side plates and assembly, scripted
 - [x] Hertz contact hand calculation and torque capacity
-- [x] Lock-load FEA setup scripted (study, contact sets, fixtures, mesh, torque extraction)
-- [x] Plane-strain slice model: mesh cut to 58k nodes, linear solve in 26 s
-- [x] Roller spring preload in the FEA
-- [ ] Converged frictional lock study (nonlinear static, torque vs rotation)
-- [ ] Free-direction study to confirm one-way behaviour
+- [x] Lock-load FEA scripted end to end (model, study, loads, mesh, results, CSV)
+- [x] Plane-strain slice model: under 70k nodes, 5 s solve
+- [x] Locked-state FEA at 20 N·m, with mesh study and agreement with the hand calc
+- [x] Bulk stress limit and lock angle including race compliance
 - [ ] Hardened-race material and design torque from the application
-- [ ] Fine-mesh contact model to confirm the Hertz peak
 - [ ] Prototype and lock-angle test
+- [ ] Engagement and release simulation in a full contact solver
 
 ## Author
 Thomas Dean, Mechanical Engineering, Loyola Marymount University

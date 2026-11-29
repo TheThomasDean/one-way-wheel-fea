@@ -111,6 +111,9 @@ public static class FwFea
         return path;
     }
 
+    // Radial clearance (mm) left between each roller and the bore at the start. With an exact-tangent start,
+    // mesh faceting makes the roller overlap both races and contact ejects it from the wedge.
+    public static double StartGap = 0.010;
     public static string BuildSlice(string outDir, double t)
     {
         SldWorks sw = Sw();
@@ -119,7 +122,8 @@ public static class FwFea
         string tplAsm = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
         double R = 25.0, r = 3.0, al = 7.0 * Math.PI / 180, Rl = 24.9, sWall = -4.7, Rw = 50.0, bore = 6.0, dflat = 5.0;
         int N = 6;
-        double d = (R - r) * Math.Cos(al) - r, s = (R - r) * Math.Sin(al), Rout = R + 1.0;
+        double d = (R - r) * Math.Cos(al) - r, Rout = R + 1.0;
+        double s = Math.Sqrt(Math.Pow(R - r - StartGap, 2) - Math.Pow(d + r, 2));   // roller centre along ramp, StartGap short of the bore
 
         ModelDoc2 hub = (ModelDoc2)sw.NewDocument(tplPart, 0, 0, 0);
         FrontSketch(hub); Circ(hub, 0, 0, Rl); CloseSketchSelect(hub); Ext(hub, t);
@@ -161,7 +165,184 @@ public static class FwFea
         asmDoc.ForceRebuild3(false);
         asmDoc.ViewZoomtofit2();
         string ap = SaveDoc(asmDoc, System.IO.Path.Combine(outDir, "FS_Slice.sldasm"));
-        return "slice built: " + ap + " (t = " + t + " mm)";
+        return "slice built: " + ap + " (t = " + t + " mm, roller s = " + s.ToString("F4") + " mm, start gap " + StartGap + " mm)";
+    }
+
+    // ---------------- locked-state model ----------------
+    // At lock every roller sticks and is a two-force member, so the forces it puts on the races are known
+    // from geometry (hand calc). This model leaves the rollers out and applies those forces on 2b-wide
+    // strips (the Hertz contact width) split into the hub flats and the wheel bore. No contact, so it is linear.
+    const double Rr = 25.0, rr = 3.0, AlphaDeg = 7.0, Rland = 24.9, SWallPos = -4.7, Rwheel = 50.0, BoreR = 6.0, DFlat = 5.0;
+    public static double HalfWidth = 0.060;   // Hertz half-width b (mm)
+
+    static void LockGeom(int k, out double phi, out double thB, out double thH, out double rH)
+    {
+        double a = AlphaDeg * Math.PI / 180, d = (Rr - rr) * Math.Cos(a) - rr, s = (Rr - rr) * Math.Sin(a);
+        phi = (90 + 60.0 * k) * Math.PI / 180;
+        thB = phi + Math.Atan2(s, d + rr);    // bore contact: on the radial line through the roller centre
+        thH = phi + Math.Atan2(s, d);         // flat contact: directly under the roller centre
+        rH = Math.Sqrt(d * d + s * s);
+    }
+
+    public static string BuildLocked(string outDir, double t)
+    {
+        SldWorks sw = Sw();
+        System.IO.Directory.CreateDirectory(outDir);
+        string tplPart = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
+        string tplAsm = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
+        double a = AlphaDeg * Math.PI / 180, d = (Rr - rr) * Math.Cos(a) - rr, s = (Rr - rr) * Math.Sin(a), Rout = Rr + 1.0, b = HalfWidth;
+        int N = 6;
+
+        ModelDoc2 hub = (ModelDoc2)sw.NewDocument(tplPart, 0, 0, 0);
+        FrontSketch(hub); Circ(hub, 0, 0, Rland); CloseSketchSelect(hub); Ext(hub, t);
+        FrontSketch(hub);
+        for (int k = 0; k < N; k++)
+        {
+            double phi = (90 + 360.0 * k / N) * Math.PI / 180;
+            double nx = Math.Cos(phi), ny = Math.Sin(phi), tx = -Math.Sin(phi), ty = Math.Cos(phi);
+            Func<double, double> X = sv => d * nx + sv * tx;
+            Func<double, double> Y = sv => d * ny + sv * ty;
+            double nw = Math.Sqrt(Rout * Rout - SWallPos * SWallPos);
+            double wox = nw * nx + SWallPos * tx, woy = nw * ny + SWallPos * ty;
+            double se = Math.Sqrt(Rout * Rout - d * d);
+            // ramp flat in three pieces with a 0.5 um kink, so the 2b contact strip stays its own face
+            // (SOLIDWORKS merges collinear pieces back into one face)
+            double e = 0.0005;
+            double Bx = X(s + b) + e * nx, By = Y(s + b) + e * ny;
+            Ln(hub, X(SWallPos), Y(SWallPos), X(s - b), Y(s - b));
+            Ln(hub, X(s - b), Y(s - b), Bx, By);
+            Ln(hub, Bx, By, X(se), Y(se));
+            ArcO(hub, wox, woy, X(se), Y(se));
+            Ln(hub, wox, woy, X(SWallPos), Y(SWallPos));
+        }
+        double x0 = Math.Sqrt(BoreR * BoreR - DFlat * DFlat);
+        ArcO(hub, x0, -DFlat, -x0, -DFlat); Ln(hub, -x0, -DFlat, x0, -DFlat);
+        CloseSketchSelect(hub); CutAll(hub);
+        string hubP = SaveDoc(hub, System.IO.Path.Combine(outDir, "FL_Hub.sldprt"));
+
+        // wheel: bore drawn as 12 arcs, 6 of them 2b-wide contact strips
+        ModelDoc2 wh = (ModelDoc2)sw.NewDocument(tplPart, 0, 0, 0);
+        FrontSketch(wh); Circ(wh, 0, 0, Rwheel);
+        double del = b / Rr;
+        var angs = new List<double>();
+        for (int k = 0; k < N; k++) { double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH); angs.Add(thB - del); angs.Add(thB + del); }
+        for (int i = 0; i < angs.Count; i++)
+        {
+            double a1 = angs[i], a2 = angs[(i + 1) % angs.Count];
+            double x1 = Rr * Math.Cos(a1), y1 = Rr * Math.Sin(a1), x2 = Rr * Math.Cos(a2), y2 = Rr * Math.Sin(a2);
+            // contact strips are straight chords (0.07 um off the circle) so they stay separate faces
+            if (i % 2 == 0) Ln(wh, x1, y1, x2, y2); else ArcO(wh, x1, y1, x2, y2);
+        }
+        CloseSketchSelect(wh); Ext(wh, t);
+        string whP = SaveDoc(wh, System.IO.Path.Combine(outDir, "FL_Wheel.sldprt"));
+
+        ModelDoc2 asmDoc = (ModelDoc2)sw.NewDocument(tplAsm, 0, 0, 0);
+        AssemblyDoc asm = (AssemblyDoc)asmDoc;
+        asm.AddComponent5(hubP, 0, "", false, "", 0, 0, Mm(t / 2));
+        asm.AddComponent5(whP, 0, "", false, "", 0, 0, Mm(t / 2));
+        asmDoc.ForceRebuild3(false); asmDoc.ViewZoomtofit2();
+        string ap = SaveDoc(asmDoc, System.IO.Path.Combine(outDir, "FL_Locked.sldasm"));
+        return "locked model built: " + ap;
+    }
+
+    // Linear static study of the locked state at torque T (N.m, full roller length L mm) on a t mm slice.
+    public static bool LockedReport = false;
+    public static double CircSign = 1;   // flips the circumferential load sense if SOLIDWORKS's cylinder axis points -Z
+    public static string RunLocked(string studyName, double T, double L, double t, double globalMm, double stripMm)
+    {
+        var o = new System.Text.StringBuilder();
+        SldWorks sw = Sw();
+        ModelDoc2 doc = (ModelDoc2)sw.ActiveDoc;
+        var comps = Comps((AssemblyDoc)doc);
+        double a = AlphaDeg * Math.PI / 180;
+        // forces per roller on this slice: tangential at the bore from torque, normal from the two-force line (alpha/2 off normal)
+        double Ft = T / (6 * Rr / 1000) * t / L, Fn = Ft / Math.Tan(a / 2);
+        o.AppendLine(string.Format("per roller on slice: Fn = {0:F2} N, Ft = {1:F3} N  (full length: {2:F0} N, {3:F1} N)", Fn, Ft, Fn * L / t, Ft * L / t));
+
+        var hubFix = new List<object>(); var zFaces = new List<object>(); Face2 od = null;
+        var hubStrips = new Face2[6]; var boreStrips = new Face2[6]; Face2 boreCyl = null;
+        foreach (var kv in comps)
+        {
+            foreach (Face2 f in Faces(kv.Value))
+            {
+                double r = CylR(f); double[] box = (double[])f.GetBox(); double[] pn = PlaneN(f);
+                double cx = (box[0] + box[3]) / 2 * 1000, cy = (box[1] + box[4]) / 2 * 1000;
+                double ang = Math.Atan2(cy, cx);
+                if (pn != null && Math.Abs(pn[2]) > 0.9) { zFaces.Add(f); continue; }
+                for (int k = 0; k < 6; k++)
+                {
+                    double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
+                    double hx = rH * Math.Cos(thH), hy = rH * Math.Sin(thH), bx = Rr * Math.Cos(thB), by = Rr * Math.Sin(thB);
+                    if (kv.Key.StartsWith("FL_Hub") && pn != null && Math.Abs(cx - hx) < 0.03 && Math.Abs(cy - hy) < 0.03) hubStrips[k] = f;
+                    if (kv.Key.StartsWith("FL_Wheel") && pn != null && Math.Abs(cx - bx) < 0.05 && Math.Abs(cy - by) < 0.05) boreStrips[k] = f;
+                }
+                if (kv.Key.StartsWith("FL_Wheel") && Near(r, Rr / 1000, 1e-5)) boreCyl = f;
+                if (kv.Key.StartsWith("FL_Hub"))
+                {
+                    if (Near(r, BoreR / 1000, 1e-5)) hubFix.Add(f);
+                    if (pn != null && Near(box[1], -DFlat / 1000, 1e-4) && Near(box[4], -DFlat / 1000, 1e-4) && Math.Abs(box[0]) < 0.004) hubFix.Add(f);
+                }
+                if (kv.Key.StartsWith("FL_Wheel") && Near(r, Rwheel / 1000, 1e-5)) od = f;
+            }
+        }
+        int nh = 0, nb = 0; for (int k = 0; k < 6; k++) { if (hubStrips[k] != null) nh++; if (boreStrips[k] != null) nb++; }
+        o.AppendLine(string.Format("faces: hubFix={0} od={1} hubStrips={2} boreStrips={3} zFaces={4}", hubFix.Count, od != null, nh, nb, zFaces.Count));
+        if (nh != 6 || nb != 6 || od == null || boreCyl == null || hubFix.Count < 2) return o.ToString() + "face search failed";
+
+        CosmosWorks cw = Cw(sw);
+        CWStudyManager sm = (CWStudyManager)((CWModelDoc)cw.ActiveDoc).StudyManager;
+        int err;
+        CWStudy st = (CWStudy)sm.CreateNewStudy3(studyName, (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeStatic, 0, out err);
+        CWSolidManager solids = (CWSolidManager)st.SolidManager;
+        for (int i = 0; i < solids.ComponentCount; i++)
+            solids.SetLibraryMaterialToAllBodiesByCompName(((CWSolidComponent)solids.GetComponentAt(i, out err)).ComponentName, "solidworks materials", Mat);
+        CWStaticStudyOptions so = (CWStaticStudyOptions)st.StaticStudyOptions;
+        so.SolverType = (int)swsSolverType_e.swsSolverTypeDirectSparse;
+
+        CWLoadsAndRestraintsManager lr = (CWLoadsAndRestraintsManager)st.LoadsAndRestraintsManager;
+        lr.AddRestraint((int)swsRestraintType_e.swsRestraintTypeFixed, hubFix.ToArray(), null, out err);
+        CWRestraint drive = (CWRestraint)lr.AddRestraint((int)swsRestraintType_e.swsRestraintTypeCylindricalFaces, new object[] { od }, null, out err);
+        drive.RestraintBeginEdit(); drive.SetTranslationComponentsValues2(false, true, false, 0, 0, 0); drive.RestraintEndEdit();
+        lr.AddRestraint((int)swsRestraintType_e.swsRestraintTypeRoller, zFaces.ToArray(), null, out err);
+
+        // loads in cylindrical components (radial, circumferential, axial) about the wheel axis, using the bore strip as reference
+        int nf = 0;
+        for (int k = 0; k < 6; k++)
+        {
+            double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
+            // on the wheel: roller pushes the bore outward and resists the wheel's CCW (locking) rotation
+            double frW = Fn, fcW = -Ft;
+            // on the hub: the opposite vector, re-expressed at the flat contact's angle
+            double dl = thH - thB, frB = -frW, fcB = -fcW;
+            double frH = frB * Math.Cos(dl) + fcB * Math.Sin(dl), fcH = -frB * Math.Sin(dl) + fcB * Math.Cos(dl);
+            foreach (var job in new object[][] { new object[] { boreStrips[k], frW, fcW }, new object[] { hubStrips[k], frH, fcH } })
+            {
+                CWForce f = (CWForce)lr.AddForce((int)swsForceType_e.swsForceTypeForceOrMoment, new object[] { job[0] }, boreCyl, out err);
+                if (f == null) { o.AppendLine("force err " + err); continue; }
+                f.ForceBeginEdit();
+                f.Unit = (int)swsForceUnit_e.swsForceUnitNOrNm;
+                f.SetForceComponentValues2(true, true, false, (double)job[1], CircSign * (double)job[2], 0);
+                if (f.ForceEndEdit() == 0) nf++;
+            }
+            if (k == 0) o.AppendLine(string.Format("roller 1 loads: wheel (r {0:F2}, c {1:F3}) N, hub (r {2:F2}, c {3:F3}) N", frW, fcW, frH, fcH));
+        }
+        o.AppendLine("loads applied: " + nf + " / 12");
+
+        CWMesh mesh = (CWMesh)st.Mesh;
+        mesh.MesherType = (int)swsMesherTypeNew_e.swsMesherType_BCB;
+        mesh.Quality = (int)swsMeshQuality_e.swsMeshQualityHigh;
+        mesh.Unit = (int)swsLinearUnit_e.swsLinearUnitMillimeters;
+        var strips = new List<object>(); foreach (Face2 f in hubStrips) strips.Add(f); foreach (Face2 f in boreStrips) strips.Add(f);
+        CWMeshControl mc = (CWMeshControl)mesh.ApplyMeshControl(strips.ToArray(), out err);
+        if (mc != null) { mc.MeshControlBeginEdit(); mc.Units = 0; mc.ElementSize = stripMm; mc.MeshControlEndEdit(); }
+        int me = st.CreateMesh((int)swsMeshQuality_e.swsMeshQualityHigh, globalMm, globalMm * 0.05);
+        o.AppendLine(string.Format("mesh code {0}: {1} nodes, {2} elements", me, mesh.NodeCount, mesh.ElementCount));
+        if (me != 0) return o.ToString();
+        var t0 = DateTime.Now;
+        int re = st.RunAnalysis();
+        o.AppendLine(string.Format("run code {0} ({1:N0} s)", re, (DateTime.Now - t0).TotalSeconds));
+        if (re == 0) { int se0 = 0; doc.Save3(1, ref se0, ref se0); }
+        return o.ToString();
     }
 
     public static string Open(string path)
@@ -343,21 +524,23 @@ public static class FwFea
                 double rcx = (rb[0] + rb[3]) / 2, rcy = (rb[1] + rb[4]) / 2;
                 double phi = Math.Atan2(rcy, rcx) - 7.0 * Math.PI / 180;   // pocket angle (roller sits ~7 deg ahead)
                 double tx = -Math.Sin(phi), ty = Math.Cos(phi);
-                Face2 wall = null; double bestD = 1e9;
+                Face2 wall = null; double bestD = 1e9, sense = 1;
                 foreach (object hf in rampFaces)
                 {
                     double[] pn = PlaneN((Face2)hf);
-                    if (Math.Abs(pn[0] * tx + pn[1] * ty) < 0.98) continue;
+                    double dot = pn[0] * tx + pn[1] * ty;
+                    if (Math.Abs(dot) < 0.98) continue;
                     double[] hb = (double[])((Face2)hf).GetBox();
                     double dx = (hb[0] + hb[3]) / 2 - rcx, dy = (hb[1] + hb[4]) / 2 - rcy, dd = dx * dx + dy * dy;
-                    if (dd < bestD) { bestD = dd; wall = (Face2)hf; }
+                    // the force acts along the plane's surface normal, whose sense varies between pockets
+                    if (dd < bestD) { bestD = dd; wall = (Face2)hf; sense = Math.Sign(dot); }
                 }
                 if (wall == null) { o.AppendLine("  no spring wall found for roller at " + rcx + "," + rcy); continue; }
                 CWForce f = (CWForce)lr.AddForce((int)swsForceType_e.swsForceTypeForceOrMoment, new object[] { rf }, wall, out err);
                 if (f == null) { o.AppendLine("  spring force err " + err); continue; }
                 f.ForceBeginEdit();
                 f.Unit = (int)swsForceUnit_e.swsForceUnitNOrNm;
-                f.SetForceComponentValues2(false, false, true, 0, 0, SpringN);
+                f.SetForceComponentValues2(false, false, true, 0, 0, SpringN * sense);
                 int fe = f.ForceEndEdit();
                 if (fe == 0) nf++; else o.AppendLine("  spring force end-edit " + fe);
             }
@@ -461,23 +644,53 @@ public static class FwFea
         }
         int last = nSteps;
 
-        // nodal stresses at the last step
-        foreach (int comp in new int[] { 9, 8 })
+        if (LockedReport)
         {
-            Array sa = (Array)res.GetStress(comp, last, null, 3, out err);
-            if (sa == null) { o.AppendLine("stress comp " + comp + " unavailable"); continue; }
-            var best = new Dictionary<string, double[]>();
-            int sStride = sa.Length % 2 == 0 ? 2 : 1;
-            for (int i = 0; i + 1 < sa.Length; i += 2)
+            // bulk stress: peak von Mises more than 1 mm from every contact strip and outside the hub's fixed bore
+            Array sb = (Array)res.GetStress(0, last, null, 3, out err);
+            var pts = new List<double[]>();
+            for (int k = 0; k < 6; k++)
             {
-                int n = Convert.ToInt32(sa.GetValue(i)); double v = Convert.ToDouble(sa.GetValue(i + 1));
+                double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
+                pts.Add(new double[] { Rr * Math.Cos(thB), Rr * Math.Sin(thB) });
+                pts.Add(new double[] { rH * Math.Cos(thH), rH * Math.Sin(thH) });
+            }
+            double[] bestHub = { 0, 0, 0 }, bestWheel = { 0, 0, 0 };
+            for (int i = 0; sb != null && i + 11 < sb.Length; i += 12)
+            {
+                double[] p; if (!X.TryGetValue(Convert.ToInt32(sb.GetValue(i)), out p)) continue;
+                double x = p[0] * 1000, y = p[1] * 1000, r = Math.Sqrt(x * x + y * y);
+                if (r < 7.0) continue;
+                bool near = false;
+                foreach (var q in pts) if ((x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]) < 1.0) { near = true; break; }
+                if (near) continue;
+                double v = Convert.ToDouble(sb.GetValue(i + 10));
+                double[] best = r < 24.95 ? bestHub : bestWheel;
+                if (v > best[0]) { best[0] = v; best[1] = r; best[2] = Math.Atan2(y, x) * 180 / Math.PI; }
+            }
+            o.AppendLine(string.Format("Bulk peak von Mises (>1 mm from contacts, r > 7 mm): hub {0:N0} MPa at r={1:N2} mm ang={2:N1}; wheel {3:N0} MPa at r={4:N2} mm ang={5:N1}",
+                bestHub[0], bestHub[1], bestHub[2], bestWheel[0], bestWheel[1], bestWheel[2]));
+        }
+
+        // Nodal stresses at the last step. GetStress(0 = nodal, step, null, 3 = MPa) returns 12 values per node:
+        // [node, SX, SY, SZ, TXY, TXZ, TYZ, P1, P2, P3, VON, INT].
+        Array sa = (Array)res.GetStress(0, last, null, 3, out err);
+        int sStride = 12;
+        o.AppendLine("stress records: " + (sa == null ? 0 : sa.Length / sStride) + " (nodes " + X.Count + ")");
+        foreach (int comp in new int[] { 10, 9 })
+        {
+            if (sa == null) break;
+            var best = new Dictionary<string, double[]>();
+            for (int i = 0; i + sStride - 1 < sa.Length; i += sStride)
+            {
+                int n = Convert.ToInt32(sa.GetValue(i)); double v = Convert.ToDouble(sa.GetValue(i + comp));
                 double[] p; if (!X.TryGetValue(n, out p)) continue;
                 string part = PartOf(p[0], p[1]);
-                double key = comp == 9 ? v : -v;   // max vM, most negative P3
+                double key = comp == 10 ? v : -v;   // max vM, most negative P3
                 double[] b;
                 if (!best.TryGetValue(part, out b) || key > b[0]) best[part] = new double[] { key, v, n, p[0], p[1], p[2] };
             }
-            o.AppendLine((comp == 9 ? "Peak von Mises" : "Peak compressive P3") + " by part (MPa):");
+            o.AppendLine((comp == 10 ? "Peak von Mises" : "Peak compressive P3") + " by part (MPa):");
             foreach (var kv in best)
             {
                 double[] b = kv.Value;
@@ -485,11 +698,139 @@ public static class FwFea
                     kv.Key, b[1], Math.Sqrt(b[3] * b[3] + b[4] * b[4]) * 1000, Math.Atan2(b[4], b[3]) * 180 / Math.PI, b[5] * 1000));
             }
         }
-        Array ua = (Array)res.GetMinMaxDisplacement(3, last, null, 0, out err);
-        if (ua != null) o.AppendLine("Max resultant displacement: " + Convert.ToDouble(ua.GetValue(3)).ToString("G4") + " mm");
+        // Displacements: [node, UX, UY, UZ, URES] in mm. Report max per part, and the rotation of each roller centre.
+        Array da = (Array)res.GetTranslationalDisplacement(last, null, 0, out err);
+        if (da != null)
+        {
+            var bestU = new Dictionary<string, double[]>();
+            for (int i = 0; i + 4 < da.Length; i += 5)
+            {
+                int n = Convert.ToInt32(da.GetValue(i)); double u = Convert.ToDouble(da.GetValue(i + 4));
+                double[] p; if (!X.TryGetValue(n, out p)) continue;
+                string part = PartOf(p[0], p[1]);
+                double[] b;
+                if (!bestU.TryGetValue(part, out b) || u > b[0]) bestU[part] = new double[] { u, p[0], p[1], Convert.ToDouble(da.GetValue(i + 1)), Convert.ToDouble(da.GetValue(i + 2)) };
+            }
+            // mean slide of each roller along its ramp (+ = toward the narrow end), from its nodes' displacements
+            var sum = new double[RollerX.Length]; var cnt = new int[RollerX.Length];
+            for (int i = 0; i + 4 < da.Length; i += 5)
+            {
+                double[] p; if (!X.TryGetValue(Convert.ToInt32(da.GetValue(i)), out p)) continue;
+                double x = p[0] * 1000, y = p[1] * 1000;
+                for (int k = 0; k < RollerX.Length; k++)
+                {
+                    double dx = x - RollerX[k], dy = y - RollerY[k];
+                    if (dx * dx + dy * dy > 2.9 * 2.9) continue;
+                    double phi = (90 + 60.0 * k) * Math.PI / 180;
+                    sum[k] += -Math.Sin(phi) * Convert.ToDouble(da.GetValue(i + 1)) + Math.Cos(phi) * Convert.ToDouble(da.GetValue(i + 2));
+                    cnt[k]++;
+                }
+            }
+            if (LockedReport)
+            {
+                // mean normal displacement of the contact strips: wheel bore (radial, + outward) and hub flat (along -n, + = away from the roller)
+                double b = HalfWidth / 1000;
+                var sW = new double[6]; var cW = new int[6]; var sH = new double[6]; var cH = new int[6];
+                for (int i = 0; i + 4 < da.Length; i += 5)
+                {
+                    double[] p; if (!X.TryGetValue(Convert.ToInt32(da.GetValue(i)), out p)) continue;
+                    double ux = Convert.ToDouble(da.GetValue(i + 1)), uy = Convert.ToDouble(da.GetValue(i + 2));
+                    double r = Math.Sqrt(p[0] * p[0] + p[1] * p[1]), ang = Math.Atan2(p[1], p[0]);
+                    for (int k = 0; k < 6; k++)
+                    {
+                        double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
+                        double dA = Math.IEEERemainder(ang - thB, 2 * Math.PI);
+                        if (Math.Abs(r - Rr / 1000) < 2e-5 && Math.Abs(dA) * Rr / 1000 <= b * 1.001)
+                        { sW[k] += ux * Math.Cos(ang) + uy * Math.Sin(ang); cW[k]++; }
+                        double nx = Math.Cos(phi), ny = Math.Sin(phi), tx = -Math.Sin(phi), ty = Math.Cos(phi);
+                        double hn = p[0] * nx + p[1] * ny - (Rr - rr) * Math.Cos(AlphaDeg * Math.PI / 180) / 1000 + rr / 1000;
+                        double hs = p[0] * tx + p[1] * ty - (Rr - rr) * Math.Sin(AlphaDeg * Math.PI / 180) / 1000;
+                        if (Math.Abs(hn) < 2e-5 && Math.Abs(hs) <= b * 1.001) { sH[k] += -(ux * nx + uy * ny); cH[k]++; }
+                    }
+                }
+                var lw = new List<string>(); var lh = new List<string>();
+                double tot = 0;
+                for (int k = 0; k < 6; k++)
+                {
+                    double w = cW[k] > 0 ? 1000 * sW[k] / cW[k] : double.NaN, h = cH[k] > 0 ? 1000 * sH[k] / cH[k] : double.NaN;
+                    lw.Add(w.ToString("F3") + " (" + cW[k] + ")"); lh.Add(h.ToString("F3") + " (" + cH[k] + ")"); tot += (w + h) / 6;
+                }
+                o.AppendLine("Wheel bore strip, mean radial disp um (nodes): " + string.Join(", ", lw.ToArray()));
+                o.AppendLine("Hub flat strip, mean disp away from roller um (nodes): " + string.Join(", ", lh.ToArray()));
+                o.AppendLine("Mean race opening per roller (wheel + hub), um: " + tot.ToString("F3"));
+            }
+            var sl = new List<string>();
+            for (int k = 0; k < RollerX.Length; k++) sl.Add(cnt[k] == 0 ? "n/a" : (1000 * sum[k] / cnt[k]).ToString("F2"));
+            o.AppendLine("Roller slide along ramp, um (+ = toward narrow end): " + string.Join(", ", sl.ToArray()));
+            o.AppendLine("Max displacement by part (mm):");
+            foreach (var kv in bestU)
+                o.AppendLine(string.Format("  {0,-6} {1:G4} mm (ux {3:G3}, uy {4:G3}) at r={2:N2} mm, ang={5:N1} deg", kv.Key, kv.Value[0],
+                    Math.Sqrt(kv.Value[1] * kv.Value[1] + kv.Value[2] * kv.Value[2]) * 1000, kv.Value[3], kv.Value[4], Math.Atan2(kv.Value[2], kv.Value[1]) * 180 / Math.PI));
+        }
         return o.ToString();
     }
     public static double Scale = 20.0;   // roller length / slice thickness
+
+    // Write nodal results of a just-solved study to CSV: node, x, y, z (mm), ux, uy (um), von Mises, P1, P3 (MPa).
+    public static string ExportCsv(string studyName, string path)
+    {
+        CWModelDoc cwDoc = (CWModelDoc)Cw(Sw()).ActiveDoc;
+        CWStudyManager sm = (CWStudyManager)cwDoc.StudyManager;
+        CWStudy st = null;
+        for (int i = 0; i < sm.StudyCount; i++) { CWStudy s = (CWStudy)sm.GetStudy(i); if (s != null && s.Name == studyName) { st = s; sm.ActiveStudy = i; } }
+        if (st == null) return "study not found";
+        CWResults res = (CWResults)st.Results; int err;
+        Array na = (Array)((CWMesh)st.Mesh).GetNodes();
+        Array sa = (Array)res.GetStress(0, 1, null, 3, out err);
+        Array da = (Array)res.GetTranslationalDisplacement(1, null, 0, out err);
+        var S = new Dictionary<int, int>(); for (int i = 0; i + 11 < sa.Length; i += 12) S[Convert.ToInt32(sa.GetValue(i))] = i;
+        var D = new Dictionary<int, int>(); for (int i = 0; i + 4 < da.Length; i += 5) D[Convert.ToInt32(da.GetValue(i))] = i;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        using (var w = new System.IO.StreamWriter(path))
+        {
+            w.WriteLine("node,x_mm,y_mm,z_mm,ux_um,uy_um,vm_MPa,p1_MPa,p3_MPa");
+            for (int i = 0; i + 3 < na.Length; i += 4)
+            {
+                int n = Convert.ToInt32(na.GetValue(i)); int si, di;
+                if (!S.TryGetValue(n, out si) || !D.TryGetValue(n, out di)) continue;
+                w.WriteLine(string.Format(inv, "{0},{1:F5},{2:F5},{3:F5},{4:G6},{5:G6},{6:G6},{7:G6},{8:G6}", n,
+                    Convert.ToDouble(na.GetValue(i + 1)) * 1000, Convert.ToDouble(na.GetValue(i + 2)) * 1000, Convert.ToDouble(na.GetValue(i + 3)) * 1000,
+                    Convert.ToDouble(da.GetValue(di + 1)) * 1000, Convert.ToDouble(da.GetValue(di + 2)) * 1000,
+                    Convert.ToDouble(sa.GetValue(si + 10)), Convert.ToDouble(sa.GetValue(si + 7)), Convert.ToDouble(sa.GetValue(si + 9))));
+            }
+        }
+        return "wrote " + path;
+    }
+
+    // Print the raw shape of the result arrays, to check their layout.
+    public static string Probe(string studyName)
+    {
+        var o = new System.Text.StringBuilder();
+        CWModelDoc cwDoc = (CWModelDoc)Cw(Sw()).ActiveDoc;
+        CWStudyManager sm = (CWStudyManager)cwDoc.StudyManager;
+        CWStudy st = null;
+        for (int i = 0; i < sm.StudyCount; i++) { CWStudy s = (CWStudy)sm.GetStudy(i); if (s != null && s.Name == studyName) st = s; }
+        if (st == null) return "study not found";
+        CWResults res = (CWResults)st.Results; int err;
+        CWMesh mesh = (CWMesh)st.Mesh;
+        o.AppendLine("mesh nodes " + mesh.NodeCount);
+        Array sa = (Array)res.GetStress(9, 1, null, 3, out err);
+        o.AppendLine("GetStress vM length " + sa.Length + " err " + err + ": " + Head(sa, 16));
+        Array na = (Array)mesh.GetNodes();
+        o.AppendLine("GetNodes length " + na.Length + ": " + Head(na, 12));
+        Try(o, "MinMax vM [node min node max]", delegate { return res.GetMinMaxStress(9, 0, 1, null, 3, out err); });
+        Try(o, "MinMax URES", delegate { return res.GetMinMaxDisplacement(3, 1, null, 0, out err); });
+        Array da = (Array)res.GetTranslationalDisplacement(1, null, 0, out err);
+        o.AppendLine("GetTranslationalDisplacement length " + (da == null ? 0 : da.Length) + ": " + Head(da, 16));
+        return o.ToString();
+    }
+    static string Head(Array a, int n)
+    {
+        if (a == null) return "null";
+        var s = new List<string>();
+        for (int i = 0; i < Math.Min(n, a.Length); i++) s.Add(Convert.ToDouble(a.GetValue(i)).ToString("G5"));
+        return string.Join(" ", s.ToArray());
+    }
 
     // Save each default result plot of a study as PNG images (front + isometric views).
     public static string ExportPlots(string studyName, string outDir, string prefix)

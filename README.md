@@ -14,12 +14,13 @@ There were two design goals:
 - **Peak torque:** about 300 N·m before the races or ring yield.
 - **Lock angle:** about **0.20°**.
 - **FEA:** the locked-state study matches the Hertz hand calc within 1% and solves in 5 s on a 67k-node slice.
+- **Uses:** concept models of a hill-holder caster, a winch backstop and a gearless ratchet, each checked against the rating.
 
-See [Design changes for durability](#design-changes-for-durability-rev-b) and [Results](#results).
+See [Design changes for durability](#design-changes-for-durability-rev-b), [Results](#results) and [Applications](#applications).
 
 <p align="center"><img src="docs/img/revB_freewheel_iso.png" width="80%" alt="Assembled one-way wheel, Rev B"></p>
 
-**Contents:** [Overview](#overview) · [Workflow](#workflow) · [How it works](#how-it-works) · [Durability changes](#design-changes-for-durability-rev-b) · [Design](#design) · [Load case](#load-case) · [Method](#method) · [Results](#results) · [Why a roller clutch](#why-a-roller-clutch-and-not-a-ratchet) · [Applications](#applications-concept-sketches) · [Next steps](#next-steps) · [How to run](#how-to-run) · [Limitations](#assumptions-and-limitations) · [Roadmap](#roadmap)
+**Contents:** [Overview](#overview) · [Workflow](#workflow) · [How it works](#how-it-works) · [Durability changes](#design-changes-for-durability-rev-b) · [Design](#design) · [Load case](#load-case) · [Method](#method) · [Results](#results) · [Why a roller clutch](#why-a-roller-clutch-and-not-a-ratchet) · [Next steps](#next-steps) · [How to run](#how-to-run) · [Limitations](#assumptions-and-limitations) · [Roadmap](#roadmap) · [Applications](#applications)
 
 ## Overview
 
@@ -52,6 +53,7 @@ flowchart LR
     H --> I{"Matches hand calc?<br/>Bulk below yield?"}
     I -- Yes --> J["Torque rating<br/>and lock angle"]
     I -- No --> A
+    J --> K["Application concepts<br/>caster, winch, ratchet"]
 ```
 
 ## How it works
@@ -263,29 +265,6 @@ Before the locked-state model, the lock was attempted as a full contact simulati
 
 The roller clutch has two costs: it depends on friction, and it needs tight radial tolerances. If the wedge angle drifts above about 2·atan(μ), or the races get polished and oily enough to drop μ, the rollers slip instead of locking. A ratchet locks positively no matter what.
 
-## Applications (concept sketches)
-
-Quick SOLIDWORKS concept models of where the clutch could go. They are built by [`solidworks/Concepts.cs`](solidworks/Concepts.cs) around the Rev B assembly and saved in [`cad/applications/`](cad/applications/). They are sketch-level: brackets, tires and handles are placeholders, not designed parts. The load at the clutch is checked against the Rev B rating (54 N·m for repeated locking).
-
-| Application | Load at the clutch | vs Rev B rating | What it would still need |
-|---|---|---|---|
-| **Cart / wheelchair hill-holder** | 100 kg cart on a 6° ramp, 2 locked Ø126 wheels: ≈ 3 N·m per wheel. A Ø600 wheelchair wheel is ≈ 15 N·m | Well within | A release lever, so the user can deliberately roll backwards |
-| **Winch / hoist anti-backdrive** | 50 kg on the Ø108 rope drum: ≈ 26 N·m. A 55 kg robot climbing on a Ø50 spool: ≈ 13.5 N·m | Within (FOS ≈ 2 and 4) | A controlled lowering brake. The clutch only holds; it cannot let the load down slowly |
-| **Gearless ¼" ratchet** | 5–30 N·m by hand | A scaled clutch (Ø26 bore, Ø5 rollers) gives ≈ 10 N·m unlimited life and ≈ 75 N·m static | A reversing cage (symmetric ramps), and shorter pockets with wire springs to fit the head |
-
-Other fits for the current size: conveyor backstops, lever-driven indexing feeds (paper, wire, film), quiet freewheels for kids' bikes, scooters and exercise flywheels, and overrunning clutches that let a hand crank and a motor share one shaft.
-
-<table>
-<tr>
-<td width="50%"><img src="docs/img/app_hillholder_3d.png" alt="Hill-holder caster concept"><br><sub><b>Cart hill-holder.</b> The Rev B clutch is the wheel hub, fixed to the fork on a Ø12 axle, with a tire pressed over the wheel.</sub></td>
-<td width="50%"><img src="docs/img/app_hillholder_front.png" alt="Hill-holder on a 6 degree ramp"><br><sub><b>On a 6° ramp.</b> Pushing the cart uphill (right) turns the wheel clockwise, so it freewheels. Rolling back downhill would turn it counter-clockwise, so it locks within 0.2°.</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/img/app_winch_3d.png" alt="Winch drum concept" width="60%"><br><sub><b>Winch drum.</b> The wheel OD becomes the rope drum between two flanges, and the hub is fixed to the frame.</sub></td>
-<td width="50%"><img src="docs/img/app_ratchet_3d.png" alt="Gearless ratchet concept"><br><sub><b>Gearless ¼" ratchet (scaled concept).</b> The head is shown see-through. A hexagonal inner race (the compact form of the ramp flats) carries six Ø5 rollers inside a Ø26 bore, and drives the ¼" square and socket.</sub></td>
-</tr>
-</table>
-
 ## Next steps
 
 1. **Set the duty cycle.** Confirm the real peak and repeated torques against the 54 N·m and ~300 N·m ratings. Size the shaft (Ø12 D vs Ø16 keyed) to match.
@@ -318,11 +297,15 @@ You need SOLIDWORKS 2026 with SOLIDWORKS Simulation on Windows, and Python 3 wit
    python python\plot_fea.py results\fea\revB_locked_20Nm_nodes.csv --rev B
    python python\make_figures.py
    ```
-5. **Build the application concepts** (around a built Rev B assembly) and crop their images:
+5. **Build the application concepts and their README panels:**
    ```powershell
    powershell -ExecutionPolicy Bypass -File solidworks\run_fea.ps1 -Step concepts -Asm "$env:TEMP\OneWayWheel\FW_Freewheel_Assembly.sldasm" -Dir "$env:TEMP\OneWayApps"
    python python\crop_images.py "$env:TEMP\OneWayApps\App1_HillHolderWheel_trimetric.png" docs\img\app_hillholder_3d.png
+   python python\compose_apps.py
    ```
+   - `concepts` writes a trimetric and a front render of each concept to the output folder.
+   - `crop_images.py` takes source/destination pairs, so repeat the pair for each render. The six `docs/img/app_*_3d.png` / `app_*_front.png` files are the inputs.
+   - `compose_apps.py` whitens the background and builds the overview and per-application panels.
 
 ### Scripting notes (SOLIDWORKS COM)
 - **Late binding from PowerShell.** Plain `$sw.Method()` calls fail with `TYPE_E_ELEMENTNOTFOUND`. Compile a small C# helper against the interop DLLs in `api\redist` (that is what `run_fea.ps1` does), or use `[System.__ComObject].InvokeMember`.
@@ -347,7 +330,8 @@ one-way-wheel-fea/
 │   ├── handcalc.py           # two-force roller + Hertz hand calc, design screening
 │   ├── make_figures.py       # wedge geometry and torque-capacity figures
 │   ├── plot_fea.py           # FEA contour plots from the nodal CSV
-│   └── crop_images.py        # trims the SOLIDWORKS background off rendered images
+│   ├── crop_images.py        # trims the SOLIDWORKS background off rendered images
+│   └── compose_apps.py       # white-background application panels for the README
 ├── cad/
 │   ├── FW_*.SLDPRT / .SLDASM # Rev B: hub, wheel, Ø8 roller, side plate, assembly
 │   ├── fea_locked/           # Rev B locked-state FEA slice (hub, wheel, assembly with studies)
@@ -384,6 +368,47 @@ one-way-wheel-fea/
 - [ ] Application duty cycle and shaft size
 - [ ] Rev B prototype, lock-angle and proof-load test
 - [ ] Engagement and release simulation in a full contact solver
+
+## Applications
+
+Concept models showing where the Rev B clutch could be used. They are built in SOLIDWORKS by [`solidworks/Concepts.cs`](solidworks/Concepts.cs) around the Rev B assembly and saved in [`cad/applications/`](cad/applications/). Each one is checked against the Rev B rating of **54 N·m for repeated locking**. They are sketch-level: brackets, tires and handles are placeholders, not designed parts.
+
+<p align="center"><img src="docs/img/app_overview.png" width="100%" alt="Application concept models"></p>
+
+| Application | Load at the clutch | Margin vs 54 N·m | Still needed for a real product |
+|---|---|---|---|
+| [Hill-holder caster](#hill-holder-caster) | ≈ 3 N·m per wheel (100 kg cart, 6° ramp, 2 locked Ø126 wheels) | ≈ 18× | A release lever for deliberate rolling back |
+| [Winch / hoist backstop](#winch--hoist-backstop) | ≈ 26 N·m (50 kg on the Ø108 drum) | ≈ 2× | A lowering brake: the clutch holds the load but cannot let it down |
+| [Gearless ¼" ratchet](#gearless-quarter-inch-ratchet-scaled-concept) | 5–30 N·m by hand | Separate, smaller clutch: ≈ 10 N·m unlimited life, ≈ 75 N·m static | A reversing cage, and shorter pockets with wire springs |
+
+### Hill-holder caster
+
+<p align="center"><img src="docs/img/app_hillholder_panel.png" width="95%" alt="Hill-holder caster concept"></p>
+
+- **Setup:** the clutch is the wheel hub, fixed to the fork on a Ø12 axle, with a tire pressed over the wheel.
+- **Behaviour:** pushing the cart up the ramp turns the wheel clockwise, so it freewheels silently. Rolling back turns it counter-clockwise, so it locks within about 0.2°.
+- **Also fits:** wheelchair hill-holders, which see about 15 N·m on a Ø600 wheel, and hand trucks and carts on loading ramps.
+
+### Winch / hoist backstop
+
+<p align="center"><img src="docs/img/app_winch_panel.png" width="60%" alt="Winch backstop concept"></p>
+
+- **Setup:** the wheel's outer surface becomes the rope drum between two flanges, and the hub is bolted to the frame.
+- **Behaviour:** the hanging load pulls the drum counter-clockwise, the locking direction, so it holds with no power and no pawl to engage.
+- **Also fits:** robot climbers and anti-backdrive (≈ 13.5 N·m for a 55 kg robot on a Ø50 spool), boat-trailer winches and conveyor backstops.
+
+### Gearless quarter-inch ratchet (scaled concept)
+
+<p align="center"><img src="docs/img/app_ratchet_panel.png" width="75%" alt="Gearless ratchet concept"></p>
+
+- **Setup:** a scaled-down clutch, not Rev B. A hexagonal inner race (the compact form of the six ramp flats) carries six Ø5 rollers inside a Ø26 bore and drives the ¼" square drive.
+- **Behaviour:** it locks with almost no handle swing, against 5° for a 72-tooth ratchet, which helps in tight spaces.
+- **Limits:** about 10 N·m for unlimited contact life and 75 N·m static (from `handcalc.py`). That suits ¼" drives and ratcheting screwdrivers, not ½" work.
+
+**Other fits for the current size:**
+- lever-driven indexing feeds (paper, wire, film);
+- quiet freewheels for kids' bikes, scooters and exercise flywheels;
+- overrunning clutches that let a hand crank and a motor share one shaft.
 
 ## Author
 Thomas Dean, Mechanical Engineering, Loyola Marymount University

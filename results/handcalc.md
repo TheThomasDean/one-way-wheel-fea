@@ -1,27 +1,37 @@
 # Lock-load hand calculation: roller-clutch freewheel
 
-Design torque **T = 20 N·m**, which is 400 N at the 50 mm wheel radius. 6 rollers, Ø6 × 20 mm. Wedge angle α = 7° (3.5° at each contact).
-Steel: E = 205–210 GPa, ν = 0.29, so E* = E / (2(1−ν²)) ≈ 115 GPa.
+All numbers come from [`python/handcalc.py`](../python/handcalc.py), which runs any set of design parameters.
+- **Design torque:** T = 20 N·m on the wheel.
+- **Wedge angle:** α = 7°, so 3.5° at each contact.
+- **Steel:** E = 210 GPa, ν = 0.29, so E* = E / (2(1 − ν²)) = 115 GPa.
 
-| Quantity | Formula | Value |
+| Quantity | Formula | Rev A (Ø50 bore, 6 × Ø6) | **Rev B (Ø60 bore, 6 × Ø8)** |
+|---|---|---|---|
+| Tangential force per roller at the race | T / (n · R_race) | 133 N | **111 N** |
+| Normal force per roller | F_t / tan(α/2) | 2,180 N (109 N/mm) | **1,817 N (91 N/mm)** |
+| Peak Hertz pressure, roller on flat | √(q·E* / (π·r)) | 1,151 MPa | **910 MPa** |
+| Peak Hertz pressure, roller on bore | same, 1/R = 1/r − 1/R_race | 1,080 MPa | **847 MPa** |
+| Contact half-width b | √(4·q·r / (π·E*)) | 0.060 mm | **0.064 mm** |
+| Peak subsurface von Mises | 0.557 p₀ at 0.79 b depth | 641 MPa | **507 MPa** |
+| Roller compression (Johnson, two line loads) | 2q(1−ν²)/(πE) · (2 ln(4r/b) − 1) | 2.9 µm | **2.5 µm** |
+| Self-locking requirement | μ > tan(α/2) | 0.061 | 0.061 |
+| Radial play at the free end | (R_race − r) − (d + r) | 0.16 mm | 0.19 mm |
+| Hub land width between pockets | 60° − pocket span | 8.2° | 6.8° |
+
+## Torque limits (p₀ scales with √T, so T scales with p²)
+
+| Limit | Allowable p₀ | Rev A | **Rev B** |
+|---|---|---|---|
+| Normalized 4340 races, first subsurface yield (Sy / 0.557) | 1,275 MPa | 24 N·m | **39 N·m** |
+| Hardened races, contact fatigue limit (unlimited life) | 1,500 MPa | 34 N·m | **54 N·m** |
+| Hardened races, static limit (ISO 76) | 4,000 MPa | 241 N·m | **386 N·m** |
+
+## Candidate changes considered for Rev B
+
+| Change from Rev A | p₀ at 20 N·m | Fits? |
 |---|---|---|
-| Tangential force per roller at the race | T / (6 · 25 mm) | 133 N |
-| Normal force per roller | F_t / tan(α/2) | **2,180 N** (109 N/mm) |
-| Effective radius at the flat | R = r_roller | 3.00 mm |
-| Effective radius at the bore | 1/(1/3 − 1/25) | 3.41 mm |
-| Hertz peak contact pressure at the flat | √(N·E* / (π·L·R)) | **1,155 MPa** |
-| Hertz peak contact pressure at the bore | same, R = 3.41 | 1,083 MPa |
-| Contact half-width at the flat | √(4·N·R / (π·L·E*)) | 0.060 mm |
-| Peak subsurface von Mises | 0.557 p₀ at depth 0.79 b | 645 MPa at 0.047 mm |
-| Roller compression (both contacts) | line-contact approach | ≈ 3 µm |
-| Wheel rotation to take up that compression (contact only) | δ / tan α, doubled for rolling, divided by R_race | ≈ 2 × 10⁻³ rad (0.1°) |
-
-## Torque capacity (static, from contact stress)
-Peak contact pressure p₀ scales with √T, so T scales with p².
-
-| Material for the races | Allowable p₀ | Torque at that limit |
-|---|---|---|
-| AISI 4340 normalized (Sy ≈ 710 MPa): first subsurface yield at p₀ = Sy / 0.557 | 1,275 MPa | ≈ 24 N·m |
-| Through-hardened or case-hardened races, ≥ 58 HRC (ISO 76 static line-contact limit) | 4,000 MPa | ≈ 240 N·m |
-
-**Takeaway:** soft (normalized) races barely carry 20 N·m: the safety factor is about 1.2 on torque. Harden the wheel bore and the hub flats to get about 10× the capacity.
+| Ø8 rollers in the Ø50 bore | 997 MPa | **No.** The pockets overlap (land −1°) |
+| 8 rollers | 997 MPa | **No.** The pockets overlap (land −7°) |
+| 8° wedge | 1,077 MPa | Yes, but tan 4° = 0.070 leaves almost no margin to μ ≈ 0.08 |
+| Ø60 bore | 1,051 MPa | Yes |
+| **Ø60 bore + Ø8 rollers (Rev B)** | **910 MPa** | **Yes** (6.8° lands, 0.19 mm play) |

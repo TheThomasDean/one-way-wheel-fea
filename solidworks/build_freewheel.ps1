@@ -10,17 +10,20 @@ param([string]$OutDir = "$env:TEMP\OneWayWheel")   # keep this path short; SOLID
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 # ---------------- design parameters (mm, deg) ----------------
-$R_race    = 25.0     # wheel bore radius (dia 50 H7)
-$r_roll    = 3.0      # roller radius (dia 6 x 20 dowel pin, ISO 8734)
+# Rev B (durability): Ø60 bore and Ø8 rollers (was Ø50 / Ø6), pocket corner fillets,
+# side plates that overlap the wheel face as a dirt shield. Rev A values in brackets.
+$R_race    = 30.0     # wheel bore radius (dia 60 H7)                       [25]
+$r_roll    = 4.0      # roller radius (dia 8 x 20 dowel pin, ISO 8734)      [3]
 $L_roll    = 20.0     # roller length
 $alpha     = 7.0      # wedge angle (deg). Must be < 2*atan(mu), about 11 deg for steel on steel
 $N         = 6        # number of rollers
-$R_land    = 24.9     # hub land radius (lands also act as a plain bushing)
-$s_wall    = -4.7     # spring wall position along ramp (mm from deepest point)
+$R_land    = 29.9     # hub land radius (lands also act as a plain bushing) [24.9]
+$spring_gap = 4.4     # space between the locked roller and the spring wall (spring or 4 mm cord)
+$r_fillet  = 0.5      # fillet in the pocket corner (ramp flat to spring wall)  [sharp]
 $W_hub     = 20.6     # hub width
 $W_wheel   = 20.4     # wheel width (slightly less than hub so side plates clamp the hub, not the wheel)
 $R_wheel   = 50.0     # wheel outer radius (dia 100)
-$R_plate   = 30.0     # side plate radius
+$R_plate   = 35.0     # side plate radius: overlaps the wheel face by 5 mm   [30]
 $T_plate   = 2.0      # side plate thickness
 $bore      = 6.0      # hub bore radius (dia 12 D-shaft)
 $dflat     = 5.0      # D-flat distance from center (11 mm across flat)
@@ -32,6 +35,7 @@ $clr_r     = 2.25     # M4 clearance radius (4.5)
 $a = $alpha * [math]::PI / 180
 $d = ($R_race - $r_roll) * [math]::Cos($a) - $r_roll      # flat distance from center
 $s_roll = ($R_race - $r_roll) * [math]::Sin($a)           # roller center position along ramp at lock
+$s_wall = $s_roll - $r_roll - $spring_gap                 # spring wall position along ramp
 Write-Host ("Ramp flat distance d = {0:N3} mm, roller lock position s = {1:N3} mm, free gap = {2:N3} mm" -f $d, $s_roll, ($R_race - $r_roll - $d - $r_roll))
 
 function M([double]$mm) { return $mm / 1000.0 }
@@ -98,6 +102,12 @@ function Arc($m, [double]$x1, [double]$y1, [double]$x2, [double]$y2, [int]$dir) 
     if ($null -eq $e) { throw "arc failed" }
 }
 
+function ArcC($m, [double]$xc, [double]$yc, [double]$x1, [double]$y1, [double]$x2, [double]$y2, [int]$dir) {
+    # arc about (xc, yc) from p1 to p2; dir +1 = CCW
+    $e = C (SkM $m) "CreateArc" (M $xc) (M $yc) 0.0 (M $x1) (M $y1) 0.0 (M $x2) (M $y2) 0.0 ([int16]$dir)
+    if ($null -eq $e) { throw "arc failed" }
+}
+
 function Extrude($m, [double]$depth) {
     $f = C (FeM $m) "FeatureExtrusion2" $true $false $false 0 0 (M $depth) 0.0 `
         $false $false $false $false 0.0 0.0 $false $false $false $false `
@@ -147,9 +157,15 @@ for ($k = 0; $k -lt $N; $k++) {
     # ramp runs along +t out to Rout
     $se = [math]::Sqrt($Rout * $Rout - $d * $d)
     $ex = $d * $nx + $se * $tx; $ey = $d * $ny + $se * $ty
-    Line $hub $wx $wy $ex $ey          # ramp flat
+    # fillet in the corner between the ramp flat and the spring wall (tangent to both)
+    $f = $r_fillet
+    $fcx = $wx + $f * ($nx + $tx); $fcy = $wy + $f * ($ny + $ty)
+    $ftx = $wx + $f * $tx; $fty = $wy + $f * $ty      # tangent point on the flat
+    $fwx = $wx + $f * $nx; $fwy = $wy + $f * $ny      # tangent point on the wall
+    Line $hub $ftx $fty $ex $ey        # ramp flat
     Arc  $hub $wox $woy $ex $ey 1      # outer closing arc (CCW from wall to ramp end)
-    Line $hub $wox $woy $wx $wy        # spring wall
+    Line $hub $wox $woy $fwx $fwy      # spring wall
+    ArcC $hub $fcx $fcy $ftx $fty $fwx $fwy 1   # corner fillet
 }
 # D-bore
 $x0 = [math]::Sqrt($bore * $bore - $dflat * $dflat)
@@ -182,7 +198,7 @@ Circle $roll 0 0 $r_roll
 Select-LastSketch $roll
 Extrude $roll $L_roll | Out-Null
 Set-Material $roll "AISI 52100"
-$rollPath = Save-Doc $roll "FW_Roller_6x20.sldprt"
+$rollPath = Save-Doc $roll ("FW_Roller_{0}x{1}.sldprt" -f (2 * $r_roll), $L_roll)
 
 # ---------------- SIDE PLATE ----------------
 $plate = New-Part

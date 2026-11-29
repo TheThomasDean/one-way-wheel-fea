@@ -22,7 +22,9 @@ param(
     [string]$Dir = "$env:TEMP\OneWaySlice2",
     [double]$Torque = 20.0,      # locked-state model: wheel torque (N.m, full 20 mm rollers)
     [double]$StripMm = 0.03,     # locked-state model: element size on the 0.12 mm contact strips
-    [string]$Csv = "",           # locked-state model: write nodal results to this CSV after the run
+    [string]$Rev = "B",          # design revision for the locked-state model (A: Ø50 bore / Ø6 rollers, B: Ø60 / Ø8)
+    [string]$Csv = "",
+    [string]$Asm = "", [string]$IsoPng = "", [string]$FrontPng = "",   # -Step images           # locked-state model: write nodal results to this CSV after the run
     [double]$CircSign = -1,      # SOLIDWORKS's circumferential direction on the bore reference is clockwise
     [string]$LockDir = "$env:TEMP\OneWayLocked2"
 )
@@ -40,6 +42,9 @@ for ($k = 0; $k -lt 6; $k++) {
     $ys += ($d + 3) * [math]::Sin($phi) + $s * [math]::Cos($phi)
 }
 [FwFea]::RollerX = [double[]]$xs; [FwFea]::RollerY = [double[]]$ys; [FwFea]::Mu = $Mu
+# locked-state model geometry for the chosen revision
+if ($Rev -eq "A") { [FwFea]::RaceR = 25.0; [FwFea]::RollR = 3.0; [FwFea]::Rland = 24.9; [FwFea]::SWallPos = -4.7;   [FwFea]::HalfWidth = 0.0603 }
+else              { [FwFea]::RaceR = 30.0; [FwFea]::RollR = 4.0; [FwFea]::Rland = 29.9; [FwFea]::SWallPos = -5.231; [FwFea]::HalfWidth = 0.0635 }
 [FwFea]::Nonlinear = [bool]$Nonlinear; [FwFea]::Steps = $Steps; [FwFea]::Scale = 20.0 / $T; [FwFea]::SpringN = $Spring
 
 switch ($Step) {
@@ -47,6 +52,7 @@ switch ($Step) {
     "build"   { [FwFea]::BuildSlice($Dir, $T) }
     "open"    { [FwFea]::Open("$Dir\FS_Slice.sldasm") }
     "probe"   { [FwFea]::Probe($Study) }
+    "images"  { [FwFea]::SaveImages($Asm, $IsoPng, $FrontPng) }
     "analyzelocked" { [FwFea]::LockedReport = $true; [FwFea]::RollerX = [double[]]@(); [FwFea]::RollerY = [double[]]@(); [FwFea]::Analyze($Study) }
     "buildlocked" { [FwFea]::BuildLocked($LockDir, $T) }
     "openlocked"  { [FwFea]::Open("$LockDir\FL_Locked.sldasm") }

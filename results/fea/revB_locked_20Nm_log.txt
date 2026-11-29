@@ -1,0 +1,28 @@
+﻿per roller on slice: Fn = 90.83 N, Ft = 5.556 N  (full length: 1817 N, 111.1 N)
+faces: hubFix=2 od=True hubStrips=6 boreStrips=6 zFaces=4
+roller 1 loads: wheel (r 90.83, c -5.556) N, hub (r -90.69, c 7.564) N
+loads applied: 12 / 12
+mesh code 0: 67463 nodes, 40739 elements
+run code 0 (5 s)
+
+nodes read: 67463 (array length 269852)
+steps available: 1  (torque below is for the slice; x Scale for the full roller length)
+step, wheel_torque_Nm, hub_torque_Nm, full_length_torque_Nm
+1, 1, -1, 20
+Bulk peak von Mises (>1 mm from contacts, r > 7 mm): hub 53 MPa at r=21.01 mm ang=98.4; wheel 58 MPa at r=30.99 mm ang=-22.7
+stress records: 67463 (nodes 67463)
+Peak von Mises by part (MPa):
+  Hub          505 MPa at r=21.98 mm, ang=-21.7 deg, z=1.06 mm
+  Wheel        508 MPa at r=30.06 mm, ang=97.0 deg, z=0.00 mm
+Peak compressive P3 by part (MPa):
+  Hub         -897 MPa at r=22.04 mm, ang=-141.7 deg, z=0.38 mm
+  Wheel       -891 MPa at r=30.00 mm, ang=-82.9 deg, z=0.76 mm
+Wheel bore strip, mean radial disp um (nodes): 2.318 (713), 2.320 (721), 2.321 (691), 2.319 (710), 2.320 (697), 2.321 (712)
+Hub flat strip, mean disp away from roller um (nodes): 1.456 (722), 1.458 (723), 1.465 (737), 1.461 (717), 1.453 (721), 1.456 (725)
+Mean race opening per roller (wheel + hub), um: 3.778
+Roller slide along ramp, um (+ = toward narrow end): 
+Max displacement by part (mm):
+  Hub    0.001602 mm (ux 0.00156, uy 0.00036) at r=22.03 mm, ang=-141.8 deg
+  Wheel  0.002395 mm (ux 0.00198, uy 0.00135) at r=30.00 mm, ang=37.0 deg
+
+wrote C:\Users\tfred\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\scratch-workspaces\24c6eac6-5d19-4d14-a56b-181f2ba50b6e\3a6e5415-1db9-45be-85ac-52163e57742c\scratch-2026-11-29-fac275\one-way-wheel-fea\results\fea\revB_locked_20Nm_nodes.csv

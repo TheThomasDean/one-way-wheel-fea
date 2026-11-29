@@ -172,14 +172,15 @@ public static class FwFea
     // At lock every roller sticks and is a two-force member, so the forces it puts on the races are known
     // from geometry (hand calc). This model leaves the rollers out and applies those forces on 2b-wide
     // strips (the Hertz contact width) split into the hub flats and the wheel bore. No contact, so it is linear.
-    const double Rr = 25.0, rr = 3.0, AlphaDeg = 7.0, Rland = 24.9, SWallPos = -4.7, Rwheel = 50.0, BoreR = 6.0, DFlat = 5.0;
-    public static double HalfWidth = 0.060;   // Hertz half-width b (mm)
+    // Geometry of the locked-state model (mm). Defaults are Rev B; set from run_fea.ps1 for other revisions.
+    public static double RaceR = 30.0, RollR = 4.0, AlphaDeg = 7.0, Rland = 29.9, SWallPos = -5.231, Rwheel = 50.0, BoreR = 6.0, DFlat = 5.0;
+    public static double HalfWidth = 0.0635;  // Hertz half-width b (mm), from python/handcalc.py
 
     static void LockGeom(int k, out double phi, out double thB, out double thH, out double rH)
     {
-        double a = AlphaDeg * Math.PI / 180, d = (Rr - rr) * Math.Cos(a) - rr, s = (Rr - rr) * Math.Sin(a);
+        double a = AlphaDeg * Math.PI / 180, d = (RaceR - RollR) * Math.Cos(a) - RollR, s = (RaceR - RollR) * Math.Sin(a);
         phi = (90 + 60.0 * k) * Math.PI / 180;
-        thB = phi + Math.Atan2(s, d + rr);    // bore contact: on the radial line through the roller centre
+        thB = phi + Math.Atan2(s, d + RollR);    // bore contact: on the radial line through the roller centre
         thH = phi + Math.Atan2(s, d);         // flat contact: directly under the roller centre
         rH = Math.Sqrt(d * d + s * s);
     }
@@ -190,7 +191,7 @@ public static class FwFea
         System.IO.Directory.CreateDirectory(outDir);
         string tplPart = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
         string tplAsm = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
-        double a = AlphaDeg * Math.PI / 180, d = (Rr - rr) * Math.Cos(a) - rr, s = (Rr - rr) * Math.Sin(a), Rout = Rr + 1.0, b = HalfWidth;
+        double a = AlphaDeg * Math.PI / 180, d = (RaceR - RollR) * Math.Cos(a) - RollR, s = (RaceR - RollR) * Math.Sin(a), Rout = RaceR + 1.0, b = HalfWidth;
         int N = 6;
 
         ModelDoc2 hub = (ModelDoc2)sw.NewDocument(tplPart, 0, 0, 0);
@@ -223,13 +224,13 @@ public static class FwFea
         // wheel: bore drawn as 12 arcs, 6 of them 2b-wide contact strips
         ModelDoc2 wh = (ModelDoc2)sw.NewDocument(tplPart, 0, 0, 0);
         FrontSketch(wh); Circ(wh, 0, 0, Rwheel);
-        double del = b / Rr;
+        double del = b / RaceR;
         var angs = new List<double>();
         for (int k = 0; k < N; k++) { double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH); angs.Add(thB - del); angs.Add(thB + del); }
         for (int i = 0; i < angs.Count; i++)
         {
             double a1 = angs[i], a2 = angs[(i + 1) % angs.Count];
-            double x1 = Rr * Math.Cos(a1), y1 = Rr * Math.Sin(a1), x2 = Rr * Math.Cos(a2), y2 = Rr * Math.Sin(a2);
+            double x1 = RaceR * Math.Cos(a1), y1 = RaceR * Math.Sin(a1), x2 = RaceR * Math.Cos(a2), y2 = RaceR * Math.Sin(a2);
             // contact strips are straight chords (0.07 um off the circle) so they stay separate faces
             if (i % 2 == 0) Ln(wh, x1, y1, x2, y2); else ArcO(wh, x1, y1, x2, y2);
         }
@@ -256,7 +257,7 @@ public static class FwFea
         var comps = Comps((AssemblyDoc)doc);
         double a = AlphaDeg * Math.PI / 180;
         // forces per roller on this slice: tangential at the bore from torque, normal from the two-force line (alpha/2 off normal)
-        double Ft = T / (6 * Rr / 1000) * t / L, Fn = Ft / Math.Tan(a / 2);
+        double Ft = T / (6 * RaceR / 1000) * t / L, Fn = Ft / Math.Tan(a / 2);
         o.AppendLine(string.Format("per roller on slice: Fn = {0:F2} N, Ft = {1:F3} N  (full length: {2:F0} N, {3:F1} N)", Fn, Ft, Fn * L / t, Ft * L / t));
 
         var hubFix = new List<object>(); var zFaces = new List<object>(); Face2 od = null;
@@ -272,11 +273,11 @@ public static class FwFea
                 for (int k = 0; k < 6; k++)
                 {
                     double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
-                    double hx = rH * Math.Cos(thH), hy = rH * Math.Sin(thH), bx = Rr * Math.Cos(thB), by = Rr * Math.Sin(thB);
+                    double hx = rH * Math.Cos(thH), hy = rH * Math.Sin(thH), bx = RaceR * Math.Cos(thB), by = RaceR * Math.Sin(thB);
                     if (kv.Key.StartsWith("FL_Hub") && pn != null && Math.Abs(cx - hx) < 0.03 && Math.Abs(cy - hy) < 0.03) hubStrips[k] = f;
                     if (kv.Key.StartsWith("FL_Wheel") && pn != null && Math.Abs(cx - bx) < 0.05 && Math.Abs(cy - by) < 0.05) boreStrips[k] = f;
                 }
-                if (kv.Key.StartsWith("FL_Wheel") && Near(r, Rr / 1000, 1e-5)) boreCyl = f;
+                if (kv.Key.StartsWith("FL_Wheel") && Near(r, RaceR / 1000, 1e-5)) boreCyl = f;
                 if (kv.Key.StartsWith("FL_Hub"))
                 {
                     if (Near(r, BoreR / 1000, 1e-5)) hubFix.Add(f);
@@ -343,6 +344,32 @@ public static class FwFea
         o.AppendLine(string.Format("run code {0} ({1:N0} s)", re, (DateTime.Now - t0).TotalSeconds));
         if (re == 0) { int se0 = 0; doc.Save3(1, ref se0, ref se0); }
         return o.ToString();
+    }
+
+    // Save shaded images of an assembly: isometric, and front view with the near (+Z) side plate hidden.
+    public static string SaveImages(string asmPath, string isoPng, string frontPng)
+    {
+        SldWorks sw = Sw();
+        int e = 0, w = 0;
+        ModelDoc2 doc = sw.OpenDoc6(asmPath, (int)swDocumentTypes_e.swDocASSEMBLY, 0, "", ref e, ref w);
+        if (doc == null) return "open failed " + e;
+        sw.ActivateDoc3(doc.GetTitle(), false, 0, ref e);
+        doc.ShowNamedView2("*Isometric", -1); doc.ViewZoomtofit2();
+        int s1 = doc.SaveAs3(isoPng, 0, 1);
+        // hide the side plate with the larger z (nearest the viewer in the front view)
+        Component2 near = null; double zmax = -1e9;
+        foreach (object o in (object[])((AssemblyDoc)doc).GetComponents(true))
+        {
+            var c = (Component2)o;
+            if (!c.Name2.StartsWith("FW_SidePlate")) continue;
+            double[] box = (double[])c.GetBox(false, false);
+            if (box != null && box[5] > zmax) { zmax = box[5]; near = c; }
+        }
+        if (near != null) near.Visible = (int)swComponentVisibilityState_e.swComponentHidden;
+        doc.ShowNamedView2("*Front", -1); doc.ViewZoomtofit2();
+        int s2 = doc.SaveAs3(frontPng, 0, 1);
+        if (near != null) near.Visible = (int)swComponentVisibilityState_e.swComponentVisible;
+        return "images saved: iso " + s1 + ", front " + s2;
     }
 
     public static string Open(string path)
@@ -590,7 +617,7 @@ public static class FwFea
             double dx = x - RollerX[i], dy = y - RollerY[i];
             if (dx * dx + dy * dy < 3.02 * 3.02) return "Roller";
         }
-        return r < 24.95 ? "Hub" : "Wheel";
+        return r < (Rland + RaceR) / 2 ? "Hub" : "Wheel";
     }
 
     // Torque from nodal reactions + peak von Mises / P3 per part, using node coordinates.
@@ -652,7 +679,7 @@ public static class FwFea
             for (int k = 0; k < 6; k++)
             {
                 double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
-                pts.Add(new double[] { Rr * Math.Cos(thB), Rr * Math.Sin(thB) });
+                pts.Add(new double[] { RaceR * Math.Cos(thB), RaceR * Math.Sin(thB) });
                 pts.Add(new double[] { rH * Math.Cos(thH), rH * Math.Sin(thH) });
             }
             double[] bestHub = { 0, 0, 0 }, bestWheel = { 0, 0, 0 };
@@ -665,7 +692,7 @@ public static class FwFea
                 foreach (var q in pts) if ((x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]) < 1.0) { near = true; break; }
                 if (near) continue;
                 double v = Convert.ToDouble(sb.GetValue(i + 10));
-                double[] best = r < 24.95 ? bestHub : bestWheel;
+                double[] best = r < (Rland + RaceR) / 2 ? bestHub : bestWheel;
                 if (v > best[0]) { best[0] = v; best[1] = r; best[2] = Math.Atan2(y, x) * 180 / Math.PI; }
             }
             o.AppendLine(string.Format("Bulk peak von Mises (>1 mm from contacts, r > 7 mm): hub {0:N0} MPa at r={1:N2} mm ang={2:N1}; wheel {3:N0} MPa at r={4:N2} mm ang={5:N1}",
@@ -740,11 +767,11 @@ public static class FwFea
                     {
                         double phi, thB, thH, rH; LockGeom(k, out phi, out thB, out thH, out rH);
                         double dA = Math.IEEERemainder(ang - thB, 2 * Math.PI);
-                        if (Math.Abs(r - Rr / 1000) < 2e-5 && Math.Abs(dA) * Rr / 1000 <= b * 1.001)
+                        if (Math.Abs(r - RaceR / 1000) < 2e-5 && Math.Abs(dA) * RaceR / 1000 <= b * 1.001)
                         { sW[k] += ux * Math.Cos(ang) + uy * Math.Sin(ang); cW[k]++; }
                         double nx = Math.Cos(phi), ny = Math.Sin(phi), tx = -Math.Sin(phi), ty = Math.Cos(phi);
-                        double hn = p[0] * nx + p[1] * ny - (Rr - rr) * Math.Cos(AlphaDeg * Math.PI / 180) / 1000 + rr / 1000;
-                        double hs = p[0] * tx + p[1] * ty - (Rr - rr) * Math.Sin(AlphaDeg * Math.PI / 180) / 1000;
+                        double hn = p[0] * nx + p[1] * ny - (RaceR - RollR) * Math.Cos(AlphaDeg * Math.PI / 180) / 1000 + RollR / 1000;
+                        double hs = p[0] * tx + p[1] * ty - (RaceR - RollR) * Math.Sin(AlphaDeg * Math.PI / 180) / 1000;
                         if (Math.Abs(hn) < 2e-5 && Math.Abs(hs) <= b * 1.001) { sH[k] += -(ux * nx + uy * ny); cH[k]++; }
                     }
                 }
